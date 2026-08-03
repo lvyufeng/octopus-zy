@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"strconv"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
 	"github.com/bestruirui/octopus/internal/price"
 	"github.com/bestruirui/octopus/internal/utils/log"
+	"github.com/bestruirui/octopus/internal/utils/snowflake"
 	"github.com/looplj/axonhub/llm"
 )
 
@@ -18,6 +20,9 @@ type RelayMetrics struct {
 	APIKeyID     int
 	RequestModel string
 	StartTime    time.Time
+
+	// InboundFormat 是本次请求的入站协议，用于判断是否属于可采集的 Claude Code 轨迹。
+	InboundFormat llm.APIFormat
 
 	// 首 Token 时间
 	FirstTokenTime time.Time
@@ -158,6 +163,34 @@ func (m *RelayMetrics) saveLog(ctx context.Context, err error, duration time.Dur
 	if logErr := op.RelayLogAdd(ctx, relayLog); logErr != nil {
 		log.Warnf("failed to save relay log: %v", logErr)
 	}
+
+	// RelayLogAdd 按值接收，内部生成的 ID 不会回传到这里，因此轨迹自己取一个独立 ID。
+	m.dumpTrajectory(duration)
+}
+
+// dumpTrajectory 把本次往返写入 Claude Code 轨迹文件。
+//
+// 只采集 Anthropic Messages 协议的成功往返：请求体取客户端原始 body（未经归一化，
+// thinking/signature/tools/cache_control 都原样保留），响应体取写回客户端的最终内容，
+// 流式响应已经在 writeStream 里聚合成完整对象。
+func (m *RelayMetrics) dumpTrajectory(duration time.Duration) {
+	if m.InboundFormat != llm.APIFormatAnthropicMessage {
+		return
+	}
+	if m.InternalRequest == nil || m.InternalRequest.RawRequest == nil {
+		return
+	}
+	if len(m.InternalResponse) == 0 {
+		return
+	}
+
+	op.TrajectoryWrite(
+		m.InternalRequest.RawRequest.Body,
+		m.InternalResponse,
+		m.InternalRequest.RawRequest.Headers,
+		strconv.FormatInt(snowflake.GenerateID(), 10),
+		duration,
+	)
 }
 
 func (m *RelayMetrics) requestContent() string {

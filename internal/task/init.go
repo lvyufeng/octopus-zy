@@ -17,6 +17,8 @@ const (
 	TaskSyncLLM      = "sync_llm"
 	TaskCleanLLM     = "clean_llm"
 	TaskBaseUrlDelay = "base_url_delay"
+
+	TaskTrajectoryArchive = "trajectory_archive"
 )
 
 func Init() {
@@ -35,6 +37,16 @@ func Init() {
 
 	// 注册基础URL延迟任务
 	Register(TaskBaseUrlDelay, 1*time.Hour, true, ChannelBaseUrlDelayTask)
+
+	// 注册轨迹打包任务
+	// 每小时检查一次，只打包修改日期早于今天的会话文件，因此效果就是每天归档一次。
+	// 用小时级轮询而不是 24 小时定时器：Register 是从启动时刻开始计时的 ticker，
+	// 24 小时周期会随重启漂移，而小时级检查配合 runOnStart 能在重启后立刻补上漏掉的打包。
+	Register(TaskTrajectoryArchive, 1*time.Hour, true, func() {
+		if err := op.TrajectoryArchiveTask(); err != nil {
+			log.Warnf("trajectory archive task failed: %v", err)
+		}
+	})
 
 	// 注册LLM同步任务
 	syncLLMIntervalHours, err := op.SettingGetInt(model.SettingKeySyncLLMInterval)

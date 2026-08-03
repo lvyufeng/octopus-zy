@@ -337,6 +337,45 @@
             },
             "clearSuccess": "Logs cleared",
             "clearFailed": "Failed to clear logs"
+        },
+        "trajectory": {
+            "title": "Claude Code Trajectories",
+            "enabled": {
+                "label": "Save Claude Code trajectories"
+            },
+            "dir": {
+                "label": "Output directory",
+                "placeholder": "Enter directory path"
+            },
+            "keepPeriod": {
+                "label": "Archive retention (days)",
+                "placeholder": "Enter days"
+            },
+            "maxSize": {
+                "label": "Directory size limit (MB)",
+                "placeholder": "Enter size"
+            },
+            "archive": {
+                "label": "Archive now",
+                "button": "Archive",
+                "running": "Archiving...",
+                "success": "Archived {count} sessions",
+                "failed": "Archive failed"
+            },
+            "archives": {
+                "label": "Existing archives"
+            },
+            "download": {
+                "label": "Download {name}",
+                "failed": "Download failed"
+            },
+            "clear": {
+                "label": "Clear all trajectories",
+                "button": "Clear",
+                "clearing": "Clearing...",
+                "success": "Trajectories cleared",
+                "failed": "Clear failed"
+            }
         }
     },
     "group": {

@@ -337,6 +337,45 @@
             },
             "clearSuccess": "日志已清空",
             "clearFailed": "清空失败"
+        },
+        "trajectory": {
+            "title": "Claude Code 轨迹",
+            "enabled": {
+                "label": "保存 Claude Code 轨迹"
+            },
+            "dir": {
+                "label": "轨迹输出目录",
+                "placeholder": "请输入目录路径"
+            },
+            "keepPeriod": {
+                "label": "归档保留天数",
+                "placeholder": "请输入天数"
+            },
+            "maxSize": {
+                "label": "目录容量上限 (MB)",
+                "placeholder": "请输入容量"
+            },
+            "archive": {
+                "label": "立即打包",
+                "button": "打包",
+                "running": "打包中...",
+                "success": "已打包 {count} 个会话",
+                "failed": "打包失败"
+            },
+            "archives": {
+                "label": "已有归档"
+            },
+            "download": {
+                "label": "下载 {name}",
+                "failed": "下载失败"
+            },
+            "clear": {
+                "label": "清空所有轨迹",
+                "button": "清空",
+                "clearing": "清空中...",
+                "success": "轨迹已清空",
+                "failed": "清空失败"
+            }
         }
     },
     "group": {

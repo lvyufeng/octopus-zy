@@ -7,6 +7,7 @@ import { SettingAccount } from './Account';
 import { SettingInfo } from './Info';
 import { SettingLLMSync } from './LLMSync';
 import { SettingLog } from './Log';
+import { SettingTrajectory } from './Trajectory';
 import { SettingBackup } from './Backup';
 import { SettingCircuitBreaker } from './CircuitBreaker';
 
@@ -19,6 +20,7 @@ export function Setting() {
                 <SettingAccount key="setting-account" />
                 <SettingSystem key="setting-system" />
                 <SettingLog key="setting-log" />
+                <SettingTrajectory key="setting-trajectory" />
                 <SettingLLMPrice key="setting-llmprice" />
                 <SettingAPIKey key="setting-apikey" />
                 <SettingLLMSync key="setting-llmsync" />

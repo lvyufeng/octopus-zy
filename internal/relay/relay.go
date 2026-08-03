@@ -76,6 +76,7 @@ func newRelayRun(c *gin.Context, inboundType llm.APIFormat, inAdapter transforme
 			ActualModel:     internalRequest.Model,
 			StartTime:       time.Now(),
 			InternalRequest: internalRequest,
+			InboundFormat:   inboundType,
 		},
 		iter:  iter,
 		group: group,

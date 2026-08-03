@@ -337,6 +337,45 @@
             },
             "clearSuccess": "日誌已清空",
             "clearFailed": "清空失敗"
+        },
+        "trajectory": {
+            "title": "Claude Code 軌跡",
+            "enabled": {
+                "label": "儲存 Claude Code 軌跡"
+            },
+            "dir": {
+                "label": "軌跡輸出目錄",
+                "placeholder": "請輸入目錄路徑"
+            },
+            "keepPeriod": {
+                "label": "歸檔保留天數",
+                "placeholder": "請輸入天數"
+            },
+            "maxSize": {
+                "label": "目錄容量上限 (MB)",
+                "placeholder": "請輸入容量"
+            },
+            "archive": {
+                "label": "立即打包",
+                "button": "打包",
+                "running": "打包中...",
+                "success": "已打包 {count} 個工作階段",
+                "failed": "打包失敗"
+            },
+            "archives": {
+                "label": "現有歸檔"
+            },
+            "download": {
+                "label": "下載 {name}",
+                "failed": "下載失敗"
+            },
+            "clear": {
+                "label": "清空所有軌跡",
+                "button": "清空",
+                "clearing": "清空中...",
+                "success": "軌跡已清空",
+                "failed": "清空失敗"
+            }
         }
     },
     "group": {

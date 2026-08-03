@@ -22,6 +22,10 @@ export const SettingKey = {
     CircuitBreakerThreshold: 'circuit_breaker_threshold',
     CircuitBreakerCooldown: 'circuit_breaker_cooldown',
     CircuitBreakerMaxCooldown: 'circuit_breaker_max_cooldown',
+    TrajectoryDumpEnabled: 'trajectory_dump_enabled',
+    TrajectoryDumpDir: 'trajectory_dump_dir',
+    TrajectoryKeepPeriod: 'trajectory_keep_period',
+    TrajectoryMaxSize: 'trajectory_max_size_mb',
 } as const;
 
 /**

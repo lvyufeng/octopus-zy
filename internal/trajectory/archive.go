@@ -224,18 +224,32 @@ func appendFileToTar(dst *tar.Writer, path string) error {
 		return err
 	}
 
+	size := info.Size()
 	header := &tar.Header{
 		Name:    filepath.Base(path),
 		Mode:    0o644,
-		Size:    info.Size(),
+		Size:    size,
 		ModTime: info.ModTime(),
 		Format:  tar.FormatPAX,
 	}
 	if err := dst.WriteHeader(header); err != nil {
 		return err
 	}
-	_, err = io.Copy(dst, file)
-	return err
+
+	// 必须严格按头里声明的 size 写：打包当天仍在追加的会话时文件会变长，
+	// 用无上限的 io.Copy 会多写出字节，导致整个 tar 结构错位。
+	// 会话文件只追加不截断，所以按快照长度读到的一定是完整的若干行。
+	written, err := io.Copy(dst, io.LimitReader(file, size))
+	if err != nil {
+		return err
+	}
+	if written < size {
+		// 理论上不会发生（只追加），但 tar 头已声明长度，必须补齐否则包结构损坏。
+		if _, err := dst.Write(make([]byte, size-written)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ListArchives 列出归档文件，按日期倒序（最新在前）。
@@ -269,6 +283,75 @@ func ListArchives(dir string) ([]ArchiveInfo, error) {
 		return archives[i].Name > archives[j].Name
 	})
 	return archives, nil
+}
+
+// SessionsInfo 描述当前仍在写入的会话文件，用于网页展示可下载的实时数据量。
+type SessionsInfo struct {
+	Count int   `json:"count"` // 会话文件数
+	Size  int64 `json:"size"`  // 合计字节
+}
+
+// SessionsSummary 统计尚未打包的会话文件。
+func SessionsSummary(dir string) (SessionsInfo, error) {
+	var info SessionsInfo
+
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return info, fmt.Errorf("trajectory dir is empty")
+	}
+
+	matches, err := filepath.Glob(filepath.Join(SessionsDir(dir), sessionGlob))
+	if err != nil {
+		return info, err
+	}
+	for _, path := range matches {
+		stat, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		info.Count++
+		info.Size += stat.Size()
+	}
+	return info, nil
+}
+
+// StreamSessions 把当前所有会话文件打成 tar.gz 写入 w，返回打包的文件数。
+//
+// 与 ArchiveDaily 不同，这里是只读的：不跳过今天的文件，也不删除原文件。
+// 当天的会话还在追加，用户想立刻取走数据时用这个接口，不影响后续正常归档。
+func StreamSessions(dir string, w io.Writer) (int, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return 0, fmt.Errorf("trajectory dir is empty")
+	}
+
+	matches, err := filepath.Glob(filepath.Join(SessionsDir(dir), sessionGlob))
+	if err != nil {
+		return 0, err
+	}
+	sort.Strings(matches)
+
+	gzWriter := gzip.NewWriter(w)
+	tarWriter := tar.NewWriter(gzWriter)
+
+	var count int
+	for _, path := range matches {
+		// 边写边被追加是正常情况：tar 头里的 Size 取快照时的大小，
+		// appendFileToTar 用 io.Copy 按该长度截断，读到的仍是完整的若干行。
+		if err := appendFileToTar(tarWriter, path); err != nil {
+			if os.IsNotExist(err) {
+				// 打包过程中被归档任务移走，跳过即可。
+				continue
+			}
+			return count, err
+		}
+		count++
+	}
+
+	if err := tarWriter.Close(); err != nil {
+		return count, err
+	}
+	return count, gzWriter.Close()
 }
 
 // ResolveArchive 校验归档名并返回其绝对路径。

@@ -355,6 +355,13 @@
                 "label": "Directory size limit (MB)",
                 "placeholder": "Enter size"
             },
+            "current": {
+                "label": "Download current sessions",
+                "button": "Download",
+                "running": "Packing...",
+                "stats": "{count} session files, {size}",
+                "empty": "No sessions collected yet"
+            },
             "archive": {
                 "label": "Archive now",
                 "button": "Archive",

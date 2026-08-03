@@ -355,6 +355,13 @@
                 "label": "目录容量上限 (MB)",
                 "placeholder": "请输入容量"
             },
+            "current": {
+                "label": "下载当前会话",
+                "button": "下载",
+                "running": "打包中...",
+                "stats": "{count} 个会话文件，{size}",
+                "empty": "暂无采集到的会话"
+            },
             "archive": {
                 "label": "立即打包",
                 "button": "打包",

@@ -355,6 +355,13 @@
                 "label": "目錄容量上限 (MB)",
                 "placeholder": "請輸入容量"
             },
+            "current": {
+                "label": "下載目前工作階段",
+                "button": "下載",
+                "running": "打包中...",
+                "stats": "{count} 個工作階段檔案，{size}",
+                "empty": "尚未採集到工作階段"
+            },
             "archive": {
                 "label": "立即打包",
                 "button": "打包",

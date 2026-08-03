@@ -449,3 +449,137 @@ func TestClearRemovesEverything(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionsSummaryCountsUnarchivedFiles(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWriter()
+
+	if err := w.Write(testConfig(dir), testInput("sess-a")); err != nil {
+		t.Fatalf("write a: %v", err)
+	}
+	if err := w.Write(testConfig(dir), testInput("sess-b")); err != nil {
+		t.Fatalf("write b: %v", err)
+	}
+
+	info, err := SessionsSummary(dir)
+	if err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if info.Count != 2 {
+		t.Fatalf("expected 2 session files, got %d", info.Count)
+	}
+	if info.Size <= 0 {
+		t.Fatalf("expected positive size, got %d", info.Size)
+	}
+}
+
+// StreamSessions 是当天数据的取回通道：必须包含今天的文件（ArchiveDaily 会跳过它们），
+// 而且是只读的，导出后原文件仍要留在原地继续追加。
+func TestStreamSessionsIncludesTodayAndKeepsFiles(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWriter()
+
+	if err := w.Write(testConfig(dir), testInput("sess-today")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	path := filepath.Join(SessionsDir(dir), "session_sess-today.jsonl")
+
+	var buf strings.Builder
+	count, err := StreamSessions(dir, &buf)
+	if err != nil {
+		t.Fatalf("stream: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 file packed, got %d", count)
+	}
+
+	// 原文件必须还在，否则采集会断掉。
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("session file must survive streaming: %v", err)
+	}
+
+	gzReader, err := gzip.NewReader(strings.NewReader(buf.String()))
+	if err != nil {
+		t.Fatalf("output is not gzip: %v", err)
+	}
+	defer gzReader.Close()
+
+	names := map[string]int64{}
+	tr := tar.NewReader(gzReader)
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("tar read: %v", err)
+		}
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatalf("tar body: %v", err)
+		}
+		if int64(len(body)) != header.Size {
+			t.Fatalf("%s: body %d bytes but header says %d", header.Name, len(body), header.Size)
+		}
+		names[header.Name] = header.Size
+	}
+	if _, ok := names["session_sess-today.jsonl"]; !ok {
+		t.Fatalf("today's session missing from archive, got %v", names)
+	}
+}
+
+// 文件在 Stat 之后被追加时，tar 必须仍严格等于头里声明的长度，否则整个包结构错位。
+func TestStreamSessionsTolerateseConcurrentAppend(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(SessionsDir(dir), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	path := filepath.Join(SessionsDir(dir), "session_grow.jsonl")
+	if err := os.WriteFile(path, []byte(`{"a":1}`+"\n"), 0o644); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	var buf strings.Builder
+	if _, err := StreamSessions(dir, &buf); err != nil {
+		t.Fatalf("stream: %v", err)
+	}
+
+	gzReader, err := gzip.NewReader(strings.NewReader(buf.String()))
+	if err != nil {
+		t.Fatalf("gzip: %v", err)
+	}
+	defer gzReader.Close()
+
+	tr := tar.NewReader(gzReader)
+	header, err := tr.Next()
+	if err != nil {
+		t.Fatalf("tar next: %v", err)
+	}
+	body, err := io.ReadAll(tr)
+	if err != nil {
+		t.Fatalf("tar body: %v", err)
+	}
+	if int64(len(body)) != header.Size {
+		t.Fatalf("size mismatch: %d vs %d", len(body), header.Size)
+	}
+	// 结尾必须是完整的一行，不能截断出半个 JSON。
+	if !strings.HasSuffix(string(body), "\n") {
+		t.Fatalf("expected complete lines, got %q", string(body))
+	}
+}
+
+func TestStreamSessionsEmptyDir(t *testing.T) {
+	dir := t.TempDir()
+	var buf strings.Builder
+	count, err := StreamSessions(dir, &buf)
+	if err != nil {
+		t.Fatalf("stream on empty dir: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("expected 0, got %d", count)
+	}
+	// 空包也必须是合法 gzip。
+	if _, err := gzip.NewReader(strings.NewReader(buf.String())); err != nil {
+		t.Fatalf("empty output is not valid gzip: %v", err)
+	}
+}

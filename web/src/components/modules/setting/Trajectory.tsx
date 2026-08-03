@@ -7,9 +7,11 @@ import { Button } from '@/components/ui/button';
 import { useSettingList, useSetSetting, SettingKey } from '@/api/endpoints/setting';
 import {
     useTrajectoryList,
+    useTrajectorySessions,
     useArchiveTrajectory,
     useClearTrajectory,
     useDownloadTrajectory,
+    useDownloadCurrentTrajectory,
 } from '@/api/endpoints/trajectory';
 import { toast } from '@/components/common/Toast';
 
@@ -35,9 +37,11 @@ export function SettingTrajectory() {
     const initialMaxSize = useRef('2048');
 
     const { data: archives } = useTrajectoryList(enabled);
+    const { data: sessions } = useTrajectorySessions(enabled);
     const archiveNow = useArchiveTrajectory();
     const clearTrajectory = useClearTrajectory();
     const download = useDownloadTrajectory();
+    const downloadCurrent = useDownloadCurrentTrajectory();
 
     useEffect(() => {
         if (!settings) return;
@@ -108,6 +112,12 @@ export function SettingTrajectory() {
         });
     };
 
+    const handleDownloadCurrent = () => {
+        downloadCurrent.mutate(undefined, {
+            onError: () => toast.error(t('trajectory.download.failed')),
+        });
+    };
+
     return (
         <div className="rounded-3xl border border-border bg-card p-6 space-y-5">
             <h2 className="text-lg font-bold text-card-foreground flex items-center gap-2">
@@ -172,6 +182,35 @@ export function SettingTrajectory() {
                     className="w-48 rounded-xl"
                     disabled={!enabled}
                 />
+            </div>
+
+            {/* 下载当前会话：打包只处理隔日文件，当天的数据靠这里随时取走 */}
+            <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                    <Download className="h-5 w-5 text-muted-foreground" />
+                    <div className="flex flex-col">
+                        <span className="text-sm font-medium">{t('trajectory.current.label')}</span>
+                        <span className="text-xs text-muted-foreground">
+                            {sessions && sessions.count > 0
+                                ? t('trajectory.current.stats', {
+                                    count: sessions.count,
+                                    size: formatSize(sessions.size),
+                                })
+                                : t('trajectory.current.empty')}
+                        </span>
+                    </div>
+                </div>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleDownloadCurrent}
+                    disabled={!enabled || downloadCurrent.isPending || !sessions || sessions.count === 0}
+                    className="rounded-xl"
+                >
+                    {downloadCurrent.isPending
+                        ? t('trajectory.current.running')
+                        : t('trajectory.current.button')}
+                </Button>
             </div>
 
             {/* 立即打包 */}

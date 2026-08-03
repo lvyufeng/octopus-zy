@@ -1,6 +1,7 @@
 package op
 
 import (
+	"io"
 	"net/http"
 	"time"
 
@@ -116,6 +117,16 @@ func TrajectoryArchiveNow() (trajectory.ArchiveResult, error) {
 // TrajectoryList 列出已生成的归档。
 func TrajectoryList() ([]trajectory.ArchiveInfo, error) {
 	return trajectory.ListArchives(trajectoryConfig().Dir)
+}
+
+// TrajectorySessions 统计当前尚未打包的会话文件。
+func TrajectorySessions() (trajectory.SessionsInfo, error) {
+	return trajectory.SessionsSummary(trajectoryConfig().Dir)
+}
+
+// TrajectoryStreamSessions 把当前会话文件即时打包写入 w，不删除原文件。
+func TrajectoryStreamSessions(w io.Writer) (int, error) {
+	return trajectory.StreamSessions(trajectoryConfig().Dir, w)
 }
 
 // TrajectoryResolve 校验归档名并返回可下载的绝对路径。

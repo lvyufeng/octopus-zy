@@ -285,59 +285,172 @@ func ListArchives(dir string) ([]ArchiveInfo, error) {
 	return archives, nil
 }
 
-// SessionsInfo 描述当前仍在写入的会话文件，用于网页展示可下载的实时数据量。
-type SessionsInfo struct {
-	Count int   `json:"count"` // 会话文件数
-	Size  int64 `json:"size"`  // 合计字节
+// DayInfo 描述某一天的轨迹数据，是网页列表的一行。
+//
+// 一天的数据可能处于两种状态：已被归档任务打成 tar.gz（Archived=true），
+// 或仍是 sessions 目录里的散文件（今天的数据，以及归档任务还没轮到的隔日数据）。
+// 两种状态对使用者是同一件事 —— 某一天的轨迹，都能直接下载。
+type DayInfo struct {
+	Date     string `json:"date"`     // 形如 2026-08-03
+	Sessions int    `json:"sessions"` // 该天的会话文件数
+	Size     int64  `json:"size"`     // 字节（归档态为压缩后大小）
+	Archived bool   `json:"archived"` // 是否已打包
+	ModTime  int64  `json:"mod_time"` // Unix 秒
 }
 
-// SessionsSummary 统计尚未打包的会话文件。
-func SessionsSummary(dir string) (SessionsInfo, error) {
-	var info SessionsInfo
-
-	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		return info, fmt.Errorf("trajectory dir is empty")
-	}
-
+// sessionFilesByDate 按修改日期把 sessions 目录里的散文件分组。
+//
+// 日期判定与 ArchiveDaily 一致，都用文件修改时间，因此列表里看到的分天
+// 和归档任务将来打出的包是同一套划分。
+func sessionFilesByDate(dir string) (map[string][]string, error) {
 	matches, err := filepath.Glob(filepath.Join(SessionsDir(dir), sessionGlob))
 	if err != nil {
-		return info, err
+		return nil, err
 	}
+
+	byDate := make(map[string][]string)
 	for _, path := range matches {
 		stat, err := os.Stat(path)
 		if err != nil {
 			continue
 		}
-		info.Count++
-		info.Size += stat.Size()
+		date := stat.ModTime().Format(dateLayout)
+		byDate[date] = append(byDate[date], path)
 	}
-	return info, nil
+	for date := range byDate {
+		sort.Strings(byDate[date])
+	}
+	return byDate, nil
 }
 
-// StreamSessions 把当前所有会话文件打成 tar.gz 写入 w，返回打包的文件数。
+// ListDays 列出所有可下载的天，最新在前。
 //
-// 与 ArchiveDaily 不同，这里是只读的：不跳过今天的文件，也不删除原文件。
-// 当天的会话还在追加，用户想立刻取走数据时用这个接口，不影响后续正常归档。
-func StreamSessions(dir string, w io.Writer) (int, error) {
+// 归档产物和未归档的散文件合并成一个列表。理论上同一天不会同时存在两种形态
+// （归档成功后原文件即被删除），真出现时以归档为准，另外把散文件数量并进去，
+// 避免列表里同一天出现两行。
+func ListDays(dir string) ([]DayInfo, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil, fmt.Errorf("trajectory dir is empty")
+	}
+
+	byDate := make(map[string]*DayInfo)
+
+	archives, err := ListArchives(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, archive := range archives {
+		byDate[archive.Date] = &DayInfo{
+			Date:     archive.Date,
+			Size:     archive.Size,
+			Archived: true,
+			ModTime:  archive.ModTime,
+		}
+	}
+
+	sessionsByDate, err := sessionFilesByDate(dir)
+	if err != nil {
+		return nil, err
+	}
+	for date, files := range sessionsByDate {
+		var size, modTime int64
+		for _, path := range files {
+			stat, err := os.Stat(path)
+			if err != nil {
+				continue
+			}
+			size += stat.Size()
+			if unix := stat.ModTime().Unix(); unix > modTime {
+				modTime = unix
+			}
+		}
+
+		if existing, ok := byDate[date]; ok {
+			// 同一天既有归档又有散文件：条目数相加，尺寸保留归档的压缩值。
+			existing.Sessions += len(files)
+			continue
+		}
+		byDate[date] = &DayInfo{
+			Date:     date,
+			Sessions: len(files),
+			Size:     size,
+			ModTime:  modTime,
+		}
+	}
+
+	days := make([]DayInfo, 0, len(byDate))
+	for _, info := range byDate {
+		days = append(days, *info)
+	}
+	// 日期是定长格式，字典序倒序即最新在前。
+	sort.Slice(days, func(i, j int) bool {
+		return days[i].Date > days[j].Date
+	})
+	return days, nil
+}
+
+// StreamDay 把指定日期的轨迹打成 tar.gz 写入 w，返回打包的会话文件数。
+//
+// 已归档的天直接把归档文件原样输出；未归档的天现场打包散文件。
+// 无论哪条路径都是只读的：不删除任何原文件，因此下载不影响后续正常归档。
+func StreamDay(dir, date string, w io.Writer) (int, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return 0, fmt.Errorf("trajectory dir is empty")
 	}
+	if !isValidDate(date) {
+		// 日期直接参与文件名拼接，必须严格校验，不能让请求参数构造出任意路径。
+		return 0, fmt.Errorf("invalid date: %s", date)
+	}
 
-	matches, err := filepath.Glob(filepath.Join(SessionsDir(dir), sessionGlob))
+	// 优先走归档：已打包的天，原文件已经不存在了。
+	archivePath := filepath.Join(ArchivesDir(dir), date+archiveExt)
+	if file, err := os.Open(archivePath); err == nil {
+		defer file.Close()
+		if _, err := io.Copy(w, file); err != nil {
+			return 0, err
+		}
+		return 1, nil
+	} else if !os.IsNotExist(err) {
+		return 0, err
+	}
+
+	byDate, err := sessionFilesByDate(dir)
 	if err != nil {
 		return 0, err
 	}
-	sort.Strings(matches)
+	files := byDate[date]
+	if len(files) == 0 {
+		return 0, fmt.Errorf("no trajectories for %s", date)
+	}
+	return streamFiles(files, w)
+}
 
+// isValidDate 校验 YYYY-MM-DD 形式的日期。
+//
+// 用严格解析而不是字符白名单：既挡掉路径穿越，也挡掉 2026-13-45 这类非法日期。
+func isValidDate(date string) bool {
+	if len(date) != len(dateLayout) {
+		return false
+	}
+	parsed, err := time.Parse(dateLayout, date)
+	if err != nil {
+		return false
+	}
+	// Parse 会接受 2026-8-3 之类的变体，回写一遍确保是规范形式。
+	return parsed.Format(dateLayout) == date
+}
+
+// streamFiles 把给定文件打成 tar.gz 写入 w。
+func streamFiles(files []string, w io.Writer) (int, error) {
 	gzWriter := gzip.NewWriter(w)
 	tarWriter := tar.NewWriter(gzWriter)
 
 	var count int
-	for _, path := range matches {
+	for _, path := range files {
 		// 边写边被追加是正常情况：tar 头里的 Size 取快照时的大小，
-		// appendFileToTar 用 io.Copy 按该长度截断，读到的仍是完整的若干行。
+		// appendFileToTar 按该长度截断，读到的仍是完整的若干行。
 		if err := appendFileToTar(tarWriter, path); err != nil {
 			if os.IsNotExist(err) {
 				// 打包过程中被归档任务移走，跳过即可。
@@ -352,22 +465,6 @@ func StreamSessions(dir string, w io.Writer) (int, error) {
 		return count, err
 	}
 	return count, gzWriter.Close()
-}
-
-// ResolveArchive 校验归档名并返回其绝对路径。
-//
-// 只接受归档目录里真实存在的条目名，因此下载接口无法被构造成任意路径读取。
-func ResolveArchive(dir, name string) (string, error) {
-	archives, err := ListArchives(dir)
-	if err != nil {
-		return "", err
-	}
-	for _, archive := range archives {
-		if archive.Name == name {
-			return filepath.Join(ArchivesDir(dir), archive.Name), nil
-		}
-	}
-	return "", fmt.Errorf("archive not found: %s", name)
 }
 
 // pruneExpiredArchives 删除超过保留天数的归档，返回被删除的文件名。

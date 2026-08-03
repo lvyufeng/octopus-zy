@@ -50,7 +50,8 @@
         "key": "密钥",
         "model": "价格",
         "log": "日志",
-        "setting": "设置"
+        "setting": "设置",
+        "trajectory": "轨迹"
     },
     "toolbar": {
         "popover": {
@@ -355,27 +356,6 @@
                 "label": "目录容量上限 (MB)",
                 "placeholder": "请输入容量"
             },
-            "current": {
-                "label": "下载当前会话",
-                "button": "下载",
-                "running": "打包中...",
-                "stats": "{count} 个会话文件，{size}",
-                "empty": "暂无采集到的会话"
-            },
-            "archive": {
-                "label": "立即打包",
-                "button": "打包",
-                "running": "打包中...",
-                "success": "已打包 {count} 个会话",
-                "failed": "打包失败"
-            },
-            "archives": {
-                "label": "已有归档"
-            },
-            "download": {
-                "label": "下载 {name}",
-                "failed": "下载失败"
-            },
             "clear": {
                 "label": "清空所有轨迹",
                 "button": "清空",
@@ -492,6 +472,35 @@
             "attempts": "次尝试",
             "success": "成功",
             "failed": "失败"
+        }
+    },
+    "trajectory": {
+        "status": {
+            "on": "轨迹采集已开启",
+            "off": "轨迹采集已关闭，可在设置页开启"
+        },
+        "badge": {
+            "today": "今天",
+            "archived": "已打包",
+            "collecting": "采集中"
+        },
+        "item": {
+            "stats": "{sessions} 个会话，{size}"
+        },
+        "download": {
+            "button": "下载",
+            "label": "下载 {date} 的轨迹",
+            "failed": "下载失败"
+        },
+        "archive": {
+            "button": "打包",
+            "running": "打包中...",
+            "success": "已打包 {count} 个会话",
+            "failed": "打包失败"
+        },
+        "empty": {
+            "enabled": "还没有采集到轨迹，用 Claude Code 发起请求后会出现在这里",
+            "disabled": "轨迹采集未开启，请到设置页打开"
         }
     },
     "channel": {

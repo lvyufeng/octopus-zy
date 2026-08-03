@@ -1,27 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { Route, FolderOpen, Calendar, HardDrive, Package, Download, Trash2 } from 'lucide-react';
+import { Route, FolderOpen, Calendar, HardDrive, Trash2 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { useSettingList, useSetSetting, SettingKey } from '@/api/endpoints/setting';
-import {
-    useTrajectoryList,
-    useTrajectorySessions,
-    useArchiveTrajectory,
-    useClearTrajectory,
-    useDownloadTrajectory,
-    useDownloadCurrentTrajectory,
-} from '@/api/endpoints/trajectory';
+import { useClearTrajectory } from '@/api/endpoints/trajectory';
 import { toast } from '@/components/common/Toast';
 
-function formatSize(bytes: number) {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-    return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
-}
-
+/**
+ * 轨迹采集设置
+ *
+ * 这里只管配置和清空；按天浏览、下载在「轨迹」页面。
+ */
 export function SettingTrajectory() {
     const t = useTranslations('setting');
     const { data: settings } = useSettingList();
@@ -36,12 +27,7 @@ export function SettingTrajectory() {
     const initialKeepPeriod = useRef('30');
     const initialMaxSize = useRef('2048');
 
-    const { data: archives } = useTrajectoryList(enabled);
-    const { data: sessions } = useTrajectorySessions(enabled);
-    const archiveNow = useArchiveTrajectory();
     const clearTrajectory = useClearTrajectory();
-    const download = useDownloadTrajectory();
-    const downloadCurrent = useDownloadCurrentTrajectory();
 
     useEffect(() => {
         if (!settings) return;
@@ -90,31 +76,10 @@ export function SettingTrajectory() {
         );
     };
 
-    const handleArchiveNow = () => {
-        archiveNow.mutate(undefined, {
-            onSuccess: (result) => {
-                toast.success(t('trajectory.archive.success', { count: result?.sessions ?? 0 }));
-            },
-            onError: () => toast.error(t('trajectory.archive.failed')),
-        });
-    };
-
     const handleClear = () => {
         clearTrajectory.mutate(undefined, {
             onSuccess: () => toast.success(t('trajectory.clear.success')),
             onError: () => toast.error(t('trajectory.clear.failed')),
-        });
-    };
-
-    const handleDownload = (name: string) => {
-        download.mutate(name, {
-            onError: () => toast.error(t('trajectory.download.failed')),
-        });
-    };
-
-    const handleDownloadCurrent = () => {
-        downloadCurrent.mutate(undefined, {
-            onError: () => toast.error(t('trajectory.download.failed')),
         });
     };
 
@@ -183,82 +148,6 @@ export function SettingTrajectory() {
                     disabled={!enabled}
                 />
             </div>
-
-            {/* 下载当前会话：打包只处理隔日文件，当天的数据靠这里随时取走 */}
-            <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                    <Download className="h-5 w-5 text-muted-foreground" />
-                    <div className="flex flex-col">
-                        <span className="text-sm font-medium">{t('trajectory.current.label')}</span>
-                        <span className="text-xs text-muted-foreground">
-                            {sessions && sessions.count > 0
-                                ? t('trajectory.current.stats', {
-                                    count: sessions.count,
-                                    size: formatSize(sessions.size),
-                                })
-                                : t('trajectory.current.empty')}
-                        </span>
-                    </div>
-                </div>
-                <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleDownloadCurrent}
-                    disabled={!enabled || downloadCurrent.isPending || !sessions || sessions.count === 0}
-                    className="rounded-xl"
-                >
-                    {downloadCurrent.isPending
-                        ? t('trajectory.current.running')
-                        : t('trajectory.current.button')}
-                </Button>
-            </div>
-
-            {/* 立即打包 */}
-            <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                    <Package className="h-5 w-5 text-muted-foreground" />
-                    <span className="text-sm font-medium">{t('trajectory.archive.label')}</span>
-                </div>
-                <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleArchiveNow}
-                    disabled={!enabled || archiveNow.isPending}
-                    className="rounded-xl"
-                >
-                    {archiveNow.isPending ? t('trajectory.archive.running') : t('trajectory.archive.button')}
-                </Button>
-            </div>
-
-            {/* 归档列表 */}
-            {enabled && archives && archives.length > 0 && (
-                <div className="space-y-2">
-                    <span className="text-sm font-medium">{t('trajectory.archives.label')}</span>
-                    <ul className="max-h-48 space-y-1 overflow-y-auto">
-                        {archives.map((archive) => (
-                            <li
-                                key={archive.name}
-                                className="flex items-center justify-between gap-2 rounded-xl bg-muted/40 px-3 py-2"
-                            >
-                                <span className="truncate text-sm">{archive.date}</span>
-                                <div className="flex shrink-0 items-center gap-2">
-                                    <span className="text-xs text-muted-foreground">{formatSize(archive.size)}</span>
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className="rounded-lg"
-                                        onClick={() => handleDownload(archive.name)}
-                                        disabled={download.isPending}
-                                        aria-label={t('trajectory.download.label', { name: archive.name })}
-                                    >
-                                        <Download className="h-4 w-4" />
-                                    </Button>
-                                </div>
-                            </li>
-                        ))}
-                    </ul>
-                </div>
-            )}
 
             {/* 清空轨迹 */}
             <div className="flex items-center justify-between gap-4">

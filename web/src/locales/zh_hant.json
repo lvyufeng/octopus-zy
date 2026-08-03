@@ -50,7 +50,8 @@
         "key": "金鑰",
         "model": "價格",
         "log": "日誌",
-        "setting": "設定"
+        "setting": "設定",
+        "trajectory": "軌跡"
     },
     "toolbar": {
         "popover": {
@@ -355,27 +356,6 @@
                 "label": "目錄容量上限 (MB)",
                 "placeholder": "請輸入容量"
             },
-            "current": {
-                "label": "下載目前工作階段",
-                "button": "下載",
-                "running": "打包中...",
-                "stats": "{count} 個工作階段檔案，{size}",
-                "empty": "尚未採集到工作階段"
-            },
-            "archive": {
-                "label": "立即打包",
-                "button": "打包",
-                "running": "打包中...",
-                "success": "已打包 {count} 個工作階段",
-                "failed": "打包失敗"
-            },
-            "archives": {
-                "label": "現有歸檔"
-            },
-            "download": {
-                "label": "下載 {name}",
-                "failed": "下載失敗"
-            },
             "clear": {
                 "label": "清空所有軌跡",
                 "button": "清空",
@@ -492,6 +472,35 @@
             "attempts": "次嘗試",
             "success": "成功",
             "failed": "失敗"
+        }
+    },
+    "trajectory": {
+        "status": {
+            "on": "軌跡採集已開啟",
+            "off": "軌跡採集已關閉，可在設定頁開啟"
+        },
+        "badge": {
+            "today": "今天",
+            "archived": "已打包",
+            "collecting": "採集中"
+        },
+        "item": {
+            "stats": "{sessions} 個工作階段，{size}"
+        },
+        "download": {
+            "button": "下載",
+            "label": "下載 {date} 的軌跡",
+            "failed": "下載失敗"
+        },
+        "archive": {
+            "button": "打包",
+            "running": "打包中...",
+            "success": "已打包 {count} 個工作階段",
+            "failed": "打包失敗"
+        },
+        "empty": {
+            "enabled": "尚未採集到軌跡，使用 Claude Code 發起請求後會出現在這裡",
+            "disabled": "軌跡採集未開啟，請至設定頁開啟"
         }
     },
     "channel": {

@@ -50,7 +50,8 @@
         "key": "Key",
         "model": "Price",
         "log": "Log",
-        "setting": "Setting"
+        "setting": "Setting",
+        "trajectory": "Trajectory"
     },
     "toolbar": {
         "popover": {
@@ -355,27 +356,6 @@
                 "label": "Directory size limit (MB)",
                 "placeholder": "Enter size"
             },
-            "current": {
-                "label": "Download current sessions",
-                "button": "Download",
-                "running": "Packing...",
-                "stats": "{count} session files, {size}",
-                "empty": "No sessions collected yet"
-            },
-            "archive": {
-                "label": "Archive now",
-                "button": "Archive",
-                "running": "Archiving...",
-                "success": "Archived {count} sessions",
-                "failed": "Archive failed"
-            },
-            "archives": {
-                "label": "Existing archives"
-            },
-            "download": {
-                "label": "Download {name}",
-                "failed": "Download failed"
-            },
             "clear": {
                 "label": "Clear all trajectories",
                 "button": "Clear",
@@ -492,6 +472,35 @@
             "attempts": "attempts",
             "success": "Success",
             "failed": "Failed"
+        }
+    },
+    "trajectory": {
+        "status": {
+            "on": "Trajectory collection is on",
+            "off": "Trajectory collection is off, enable it in Settings"
+        },
+        "badge": {
+            "today": "Today",
+            "archived": "Archived",
+            "collecting": "Collecting"
+        },
+        "item": {
+            "stats": "{sessions} sessions, {size}"
+        },
+        "download": {
+            "button": "Download",
+            "label": "Download trajectories for {date}",
+            "failed": "Download failed"
+        },
+        "archive": {
+            "button": "Archive",
+            "running": "Archiving...",
+            "success": "Archived {count} sessions",
+            "failed": "Archive failed"
+        },
+        "empty": {
+            "enabled": "No trajectories yet. They appear here once Claude Code sends a request.",
+            "disabled": "Trajectory collection is off. Enable it in Settings."
         }
     },
     "channel": {

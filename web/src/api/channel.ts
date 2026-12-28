@@ -22,6 +22,7 @@ type CustomHeader = {
 
 // ChannelKey 是渠道下的一份上游凭据；名称在渠道内唯一，读写都按它引用。
 export type ChannelKey = {
+    max_concurrency?: number;
     name: string;
     key: string;
     enabled: boolean;

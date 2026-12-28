@@ -9,18 +9,27 @@ import (
 )
 
 type routeHint struct {
-	session  [32]byte
-	previous [32]byte // Responses continuation belongs to a particular upstream.
-	retry    int
+	session            [32]byte
+	previous           [32]byte // Responses continuation belongs to a particular upstream.
+	retry              int
+	guard, long, cheap bool
+	attempts           int
 }
 
 type routeChoice struct {
-	item            model.GroupItem
-	limit           int
-	reason          string
-	ready           <-chan struct{} // non-nil if capacity is occupied
-	release         func()
-	missingResponse bool
+	admittedAt               time.Time
+	item                     model.GroupItem
+	limit                    int
+	reason                   string
+	ready                    <-chan struct{} // non-nil if capacity is occupied
+	release                  func()
+	missingResponse          bool
+	keyID, keyLimit, modelID int
+	bound                    *binding
+	warm                     bool
+	blockedUntil             time.Time
+	probe                    *keyPenalty
+	switched                 bool
 }
 
 type channelLoad struct {
@@ -31,6 +40,7 @@ type channelLoad struct {
 // Channel IDs are global, even across groups, models, credentials and routing modes.
 // Capacity checks and reservation are one critical section under routeMu.
 var channelLoads = make(map[int]*channelLoad)
+var keyLoads = make(map[int]*channelLoad)
 
 func activeLocked(id int) int {
 	if load := channelLoads[id]; load != nil {
@@ -39,67 +49,106 @@ func activeLocked(id int) int {
 	return 0
 }
 
+func (l *channelLoad) full(limit int) bool { return l != nil && limit > 0 && l.active >= limit }
+
+func (c routeChoice) busyLocked() bool {
+	return channelLoads[c.item.ChannelID].full(c.limit) || keyLoads[c.keyID].full(c.keyLimit)
+}
+
 func (choice *routeChoice) acquireLocked(b *binding) {
-	id := choice.item.ChannelID
-	load := channelLoads[id]
-	if load == nil {
-		load = &channelLoad{}
-		channelLoads[id] = load
+	id, kid := choice.item.ChannelID, choice.keyID
+	load, key := channelLoads[id], keyLoads[kid]
+	var busy *channelLoad
+	if load.full(choice.limit) {
+		busy = load
+	} else if key.full(choice.keyLimit) {
+		busy = key
 	}
-	if choice.limit > 0 && load.active >= choice.limit {
-		if load.ready == nil {
-			load.ready = make(chan struct{})
+	if busy != nil {
+		if busy.ready == nil {
+			busy.ready = make(chan struct{})
 		}
-		choice.ready = load.ready
+		choice.ready = busy.ready
 		if b == nil {
 			return
 		}
 	} else {
+		if load == nil {
+			load = &channelLoad{}
+			channelLoads[id] = load
+		}
 		load.active++
+		choice.admittedAt = time.Now()
+		if kid != 0 {
+			if key == nil {
+				key = &channelLoad{}
+				keyLoads[kid] = key
+			}
+			key.active++
+		}
 	}
-	// Waiting is part of an active conversation too. Keep the binding live
-	// across wakeups even if the idle TTL is shorter than the queue timeout.
 	if b != nil {
 		b.inFlight++
+		choice.bound = b
+		choice.warm = b.warm
 	}
-	waiting := choice.ready != nil
+	probe := choice.probe
 	choice.release = sync.OnceFunc(func() {
 		routeMu.Lock()
 		defer routeMu.Unlock()
-		// Only touch our own binding. A late stream must never reinstall a
-		// stale target after another request has successfully failed over.
 		if b != nil {
 			b.inFlight--
 			b.lastUsed = time.Now()
 		}
-		if waiting {
+		if probe != nil {
+			probe.probing = false
+		}
+		if busy != nil {
 			return
 		}
-		load.active--
-		if load.ready != nil {
-			close(load.ready)
-			load.ready = nil
-		}
-		if load.active == 0 {
-			delete(channelLoads, id)
+		freeLocked(channelLoads, id, load)
+		if kid != 0 {
+			freeLocked(keyLoads, kid, key)
 		}
 	})
+}
+
+func freeLocked(loads map[int]*channelLoad, id int, l *channelLoad) {
+	l.active--
+	if l.ready != nil {
+		close(l.ready)
+		l.ready = nil
+	}
+	if l.active == 0 {
+		delete(loads, id)
+	}
+}
+
+func candidate(item model.GroupItem, reason string) (routeChoice, bool) {
+	ch, err := op.ChannelGet(item.ChannelID)
+	if err != nil || !ch.Enabled {
+		return routeChoice{}, false
+	}
+	grant, err := op.ChannelGrantGet(item.ChannelGrantID)
+	if err != nil || grant.ChannelKey == nil || grant.ChannelModel == nil || grant.ChannelModel.ChannelID != ch.ID {
+		return routeChoice{}, false
+	}
+	return routeChoice{item: item, reason: reason, limit: ch.MaxConcurrency, keyID: grant.ChannelKeyID, keyLimit: grant.ChannelKey.ConcurrencyLimit(), modelID: grant.ChannelModelID}, true
 }
 
 // Resolve limits once per attempt, before taking routeMu. The group snapshot
 // already excludes disabled credentials and disabled or deleted channels.
 func reserveRoute(group model.Group, hint routeHint) routeChoice {
-	if group.Mode != model.GroupModeSmart {
+	if group.Mode != model.GroupModeSmart && !hint.guard {
 		item := pickGroupItem(group)
 		if item.ID == 0 {
 			return routeChoice{}
 		}
-		channel, err := op.ChannelGet(item.ChannelID)
-		if err != nil || !channel.Enabled {
+		choice, ok := candidate(item, string(group.Mode))
+		if !ok {
 			releaseRouteProbe(group, item.ID)
 			return routeChoice{}
 		}
-		choice := routeChoice{item: item, limit: channel.MaxConcurrency, reason: string(group.Mode)}
 		routeMu.Lock()
 		choice.acquireLocked(nil)
 		routeMu.Unlock()
@@ -111,13 +160,15 @@ func reserveRoute(group model.Group, hint routeHint) routeChoice {
 
 	options := make([]routeChoice, 0, len(group.Items))
 	for _, item := range group.Items {
-		channel, err := op.ChannelGet(item.ChannelID)
-		if err == nil && channel.Enabled {
-			options = append(options, routeChoice{item: item, limit: channel.MaxConcurrency, reason: "balanced"})
+		if c, ok := candidate(item, "balanced"); ok {
+			options = append(options, c)
 		}
 	}
 	routeMu.Lock()
 	defer routeMu.Unlock()
+	if hint.guard {
+		return chooseGuardedLocked(group, options, hint, time.Now())
+	}
 	return chooseSmartLocked(group, options, hint, time.Now())
 }
 
@@ -161,7 +212,7 @@ func chooseSmartLocked(group model.Group, options []routeChoice, hint routeHint,
 		option := options[(i+route.cursor)%len(options)]
 		id := option.item.ID
 		count := activeLocked(option.item.ChannelID)
-		busy := option.limit > 0 && count >= option.limit
+		busy := option.busyLocked()
 		if until, cooling := route.Cooldowns[id]; cooling {
 			if !busy && route.ProbeItemID == 0 && until <= now.UnixMilli() && (probe.item.ID == 0 || until < deadline) {
 				probe, deadline = option, until
@@ -179,6 +230,9 @@ func chooseSmartLocked(group model.Group, options []routeChoice, hint routeHint,
 			break
 		}
 		score := route.score(option, count)
+		if option.keyLimit > 0 {
+			score += keyLoadLocked(option)
+		}
 		if best.item.ID == 0 || score < bestScore {
 			best, bestScore = option, score
 		}
@@ -195,6 +249,7 @@ func chooseSmartLocked(group model.Group, options []routeChoice, hint routeHint,
 		return full
 	}
 	route.cursor = (route.cursor + 1) % len(options)
+	best.switched = preferred != nil && preferred.warm && preferred.keyID != 0 && preferred.keyID != best.keyID
 	best.acquireLocked(bindLocked(scope, best.item, now))
 	return best
 }

@@ -9,6 +9,10 @@ export type GroupMode = 'manual' | 'failover' | 'smart';
 
 // GroupRelayConfig 保存分组 Relay 配置。
 export interface GroupRelayConfig {
+    guarded_routing: boolean;
+    max_total_attempts: number;
+    retry_budget_seconds: number;
+    long_context_tokens: number;
     member_max_attempts: number;
     member_retry_interval_seconds: number;
     member_non_stream_response_timeout_seconds: number;

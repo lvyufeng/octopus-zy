@@ -11,19 +11,26 @@ const (
 
 // 分组 Relay 的持久化配置，数据库中以 JSON 存储。
 type GroupRelayConfig struct {
-	SessionAffinitySeconds                int `json:"session_affinity_seconds" binding:"omitempty,min=1,max=86400"`         // 智能调度绑定的空闲有效期。
-	CapacityWaitSeconds                   int `json:"capacity_wait_seconds" binding:"omitempty,min=1,max=300"`              // 渠道满载时等待名额的上限。
-	MemberMaxAttempts                     int `json:"member_max_attempts" binding:"omitempty,min=1"`                        // 单个成员包含首次请求的总尝试次数，在故障转移和智能调度模式生效。
-	MemberRetryIntervalSeconds            int `json:"member_retry_interval_seconds" binding:"omitempty,min=1"`              // 同一成员相邻两次尝试之间的等待秒数。
-	MemberNonStreamResponseTimeoutSeconds int `json:"member_non_stream_response_timeout_seconds" binding:"omitempty,min=1"` // 单个成员返回完整非流式响应的超时秒数。
-	MemberStreamFirstEventTimeoutSeconds  int `json:"member_stream_first_event_timeout_seconds" binding:"omitempty,min=1"`  // 单个成员返回首个有效流事件的超时秒数。
-	MemberCooldownSeconds                 int `json:"member_cooldown_seconds" binding:"omitempty,min=1"`                    // 单个成员耗尽尝试后被跳过的秒数，在故障转移和智能调度模式生效。
-	MemberAffinitySeconds                 int `json:"member_affinity_seconds" binding:"omitempty,min=0"`                    // 成员亲和时间:故障切换成功后继续保持当前成员的秒数;当前成员失败会立即结束亲和,0 表示不保持。
+	GuardedRouting                        bool `json:"guarded_routing"`
+	MaxTotalAttempts                      int  `json:"max_total_attempts" binding:"omitempty,min=1,max=20"`
+	RetryBudgetSeconds                    int  `json:"retry_budget_seconds" binding:"omitempty,min=1,max=600"`
+	LongContextTokens                     int  `json:"long_context_tokens" binding:"omitempty,min=1024,max=2000000"`
+	SessionAffinitySeconds                int  `json:"session_affinity_seconds" binding:"omitempty,min=1,max=86400"`         // 智能调度绑定的空闲有效期。
+	CapacityWaitSeconds                   int  `json:"capacity_wait_seconds" binding:"omitempty,min=1,max=300"`              // 渠道满载时等待名额的上限。
+	MemberMaxAttempts                     int  `json:"member_max_attempts" binding:"omitempty,min=1"`                        // 单个成员包含首次请求的总尝试次数，在故障转移和智能调度模式生效。
+	MemberRetryIntervalSeconds            int  `json:"member_retry_interval_seconds" binding:"omitempty,min=1"`              // 同一成员相邻两次尝试之间的等待秒数。
+	MemberNonStreamResponseTimeoutSeconds int  `json:"member_non_stream_response_timeout_seconds" binding:"omitempty,min=1"` // 单个成员返回完整非流式响应的超时秒数。
+	MemberStreamFirstEventTimeoutSeconds  int  `json:"member_stream_first_event_timeout_seconds" binding:"omitempty,min=1"`  // 单个成员返回首个有效流事件的超时秒数。
+	MemberCooldownSeconds                 int  `json:"member_cooldown_seconds" binding:"omitempty,min=1"`                    // 单个成员耗尽尝试后被跳过的秒数，在故障转移和智能调度模式生效。
+	MemberAffinitySeconds                 int  `json:"member_affinity_seconds" binding:"omitempty,min=0"`                    // 成员亲和时间:故障切换成功后继续保持当前成员的秒数;当前成员失败会立即结束亲和,0 表示不保持。
 }
 
 // DefaultGroupRelayConfig 返回新分组使用的 Relay 默认配置。
 func DefaultGroupRelayConfig() GroupRelayConfig {
 	return GroupRelayConfig{
+		MaxTotalAttempts:                      4,
+		RetryBudgetSeconds:                    90,
+		LongContextTokens:                     32768,
 		SessionAffinitySeconds:                1800,
 		CapacityWaitSeconds:                   15,
 		MemberMaxAttempts:                     2,
@@ -41,6 +48,15 @@ func NormalizeGroupRelayConfig(config *GroupRelayConfig) {
 	if *config == (GroupRelayConfig{}) {
 		*config = defaults
 		return
+	}
+	if config.MaxTotalAttempts < 1 || config.MaxTotalAttempts > 20 {
+		config.MaxTotalAttempts = defaults.MaxTotalAttempts
+	}
+	if config.RetryBudgetSeconds < 1 || config.RetryBudgetSeconds > 600 {
+		config.RetryBudgetSeconds = defaults.RetryBudgetSeconds
+	}
+	if config.LongContextTokens < 1024 || config.LongContextTokens > 2000000 {
+		config.LongContextTokens = defaults.LongContextTokens
 	}
 	if config.SessionAffinitySeconds < 1 || config.SessionAffinitySeconds > 86400 {
 		config.SessionAffinitySeconds = defaults.SessionAffinitySeconds

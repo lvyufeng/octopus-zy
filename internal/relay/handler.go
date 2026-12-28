@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/model"
@@ -84,6 +85,41 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 		ctx := request.requestCtx
 		var hint routeHint
 		var identified bool
+		meter := routingMeter{started: request.StartedAt, last: RoutingSample{GroupID: group.ID}}
+		defer meter.finish()
+		// Freeze the safety envelope for this request, even if the group is edited.
+		policy := group.RelayConfig
+		model.NormalizeGroupRelayConfig(&policy)
+		guarded := policy.GuardedRouting && group.Mode != model.GroupModeManual
+		estimated := (len(raw.Body) + 2) / 3
+		hint.guard = guarded
+		hint.long = estimated >= policy.LongContextTokens
+		hint.cheap = !hint.long && estimated <= 2048
+		deadline := request.StartedAt.Add(time.Duration(policy.RetryBudgetSeconds) * time.Second)
+		var lastFailure upstreamFailure
+		var limitedUntil time.Time
+		budgetFailure := func() {
+			code := http.StatusServiceUnavailable
+			if lastFailure.code == 429 {
+				code = 429
+				c.Header("Retry-After", retrySeconds(time.Until(limitedUntil)))
+			}
+			if !time.Now().Before(deadline) {
+				code = http.StatusGatewayTimeout
+			}
+			failAdmission(c, request, code, "overloaded_error", "Upstream retry budget exhausted")
+		}
+		waitFor := func(seconds int) bool {
+			delay := time.Duration(seconds) * time.Second
+			if guarded && time.Until(deadline) <= delay {
+				budgetFailure()
+				return false
+			}
+			started := time.Now()
+			ok := request.wait(ctx, seconds)
+			meter.backoff += time.Since(started)
+			return ok
+		}
 		var capacityDeadline time.Time
 		var release func()
 		releaseSlot := func() {
@@ -104,15 +140,26 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			}
 
 			// 分组配置和成员随时可改, 故每轮重新读取; 分组被删除时等待它重新出现。
+			if guarded && (meter.attempts >= policy.MaxTotalAttempts || !time.Now().Before(deadline)) {
+				budgetFailure()
+				return
+			}
 			group, err = op.GroupGetByName(metadata.Model)
 			if err != nil {
-				if !request.wait(ctx, model.DefaultGroupRelayConfig().MemberRetryIntervalSeconds) {
+				if !waitFor(model.DefaultGroupRelayConfig().MemberRetryIntervalSeconds) {
 					return
 				}
 				continue
 			}
 
-			if group.Mode == model.GroupModeSmart && !identified {
+			if guarded {
+				if group.Mode == model.GroupModeManual || !group.RelayConfig.GuardedRouting || group.ID != request.GroupID {
+					failAdmission(c, request, 503, "overloaded_error", "Route changed during retry")
+					return
+				}
+				model.NormalizeGroupRelayConfig(&group.RelayConfig)
+			}
+			if (group.Mode == model.GroupModeSmart || guarded) && !identified {
 				hint.session = sessionKey(c.Request.Header, raw.Body, requestProtocol, request.apiKeyID)
 				if requestProtocol == model.ProtocolOpenAIResponse {
 					if prev := gjson.GetBytes(raw.Body, "previous_response_id").Str; prev != "" {
@@ -121,12 +168,36 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 				}
 				identified = true
 			}
+			hint.attempts = meter.attempts
 			choice := reserveRoute(group, hint)
 			release = choice.release
 			item := choice.item
 			if choice.missingResponse {
 				failAdmission(c, request, http.StatusConflict, "invalid_request_error", "Previous response route unavailable. Resubmit the conversation without previous_response_id.")
 				return
+			}
+			if !choice.blockedUntil.IsZero() {
+				delay := time.Until(choice.blockedUntil)
+				if delay <= 0 {
+					continue
+				}
+				if capacityDeadline.IsZero() {
+					capacityDeadline = time.Now().Add(time.Duration(policy.CapacityWaitSeconds) * time.Second)
+				}
+				if choice.item.ID == 0 || choice.blockedUntil.After(capacityDeadline) || !choice.blockedUntil.Before(deadline) {
+					c.Header("Retry-After", retrySeconds(delay))
+					failAdmission(c, request, 429, "rate_limit_error", "Upstream credential rate limited")
+					return
+				}
+				started := time.Now()
+				select {
+				case <-ctx.Done():
+					request.markCanceled(ctx.Err(), "", nil)
+					return
+				case <-time.After(delay):
+				}
+				meter.backoff += time.Since(started)
+				continue
 			}
 			if choice.ready != nil {
 				request.waitingFor(choice)
@@ -138,6 +209,9 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 					capacityDeadline = time.Now().Add(time.Duration(seconds) * time.Second)
 				}
 				remaining := time.Until(capacityDeadline)
+				if guarded {
+					remaining = min(remaining, time.Until(deadline))
+				}
 				if remaining <= 0 {
 					c.Header("Retry-After", "1")
 					failAdmission(c, request, http.StatusTooManyRequests, "rate_limit_error", "Channel concurrency limit exceeded")
@@ -145,24 +219,27 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 				}
 				// A slot release wakes waiters immediately. Recheck periodically
 				// for edits to limits, membership or routing mode.
+				queuedAt := time.Now()
 				select {
 				case <-ctx.Done():
+					meter.wait += time.Since(queuedAt)
 					request.markCanceled(ctx.Err(), "", nil)
 					return
 				case <-choice.ready:
 				case <-time.After(min(remaining, time.Second)):
 				}
+				meter.wait += time.Since(queuedAt)
 				continue
 			}
 			capacityDeadline = time.Time{}
 			if item.ID == 0 {
 				request.waitingFor(routeChoice{})
-				if group.Mode == model.GroupModeSmart {
+				if group.Mode == model.GroupModeSmart || guarded {
 					c.Header("Retry-After", "1")
 					failAdmission(c, request, http.StatusServiceUnavailable, "overloaded_error", "No healthy channel available")
 					return
 				}
-				if !request.wait(ctx, group.RelayConfig.MemberRetryIntervalSeconds) {
+				if !waitFor(group.RelayConfig.MemberRetryIntervalSeconds) {
 					return
 				}
 				continue
@@ -174,10 +251,15 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			if err != nil {
 				releaseSlot()
 				releaseRouteProbe(group, item.ID)
-				if !request.wait(ctx, group.RelayConfig.MemberRetryIntervalSeconds) {
+				if !waitFor(group.RelayConfig.MemberRetryIntervalSeconds) {
 					return
 				}
 				continue
+			}
+			if grant.ChannelKeyID != choice.keyID || grant.ChannelModelID != choice.modelID {
+				releaseRouteProbe(group, item.ID)
+				failAdmission(c, request, 503, "overloaded_error", "Upstream grant changed")
+				return
 			}
 			channelModel := grant.ChannelModel
 			channelKey := grant.ChannelKey
@@ -187,7 +269,7 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			if err != nil {
 				releaseSlot()
 				releaseRouteProbe(group, item.ID)
-				if !request.wait(ctx, group.RelayConfig.MemberRetryIntervalSeconds) {
+				if !waitFor(group.RelayConfig.MemberRetryIntervalSeconds) {
 					return
 				}
 				continue
@@ -220,6 +302,7 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			cancelRound := func() {
 				cancelRoundCause(context.Canceled)
 			}
+			meter.begin(choice)
 			request.startRound(choice, cancelRound, channel.Name+" · "+channelKey.Name, channelModel.Name, targetProtocol)
 
 			roundStartedAt := time.Now() // 本轮上游调用的开始时间, 用于统计首个有效响应耗时。
@@ -235,7 +318,11 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 					timeoutErr = errors.New("upstream stream first event timeout")
 				}
 				// 计时器取消本轮上下文, 让等待 HTTP 响应或暂存启动事件的调用及时返回。
-				timeoutTimer := time.AfterFunc(time.Duration(timeoutSeconds)*time.Second, func() {
+				timeout := time.Duration(timeoutSeconds) * time.Second
+				if guarded {
+					timeout = min(timeout, time.Until(deadline))
+				}
+				timeoutTimer := time.AfterFunc(timeout, func() {
 					cancelRoundCause(timeoutErr)
 				})
 				// 客户端与渠道协议一致时直接透传, 其余组合通过 pipeline 转换。
@@ -244,13 +331,15 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 				} else {
 					result, err = sendConverted(roundCtx, format, raw, channel, outbound, metadata.Streaming)
 				}
-				// 上游调用返回即结束首响应等待; Stop 失败说明已到期, 主动取消可避免等待异步回调完成。
-				if !timeoutTimer.Stop() {
+				// A complete response can race the timer. Do not replay an already
+				// successful prefill merely because the timer callback also ran.
+				expired := !timeoutTimer.Stop()
+				if expired && err != nil {
 					cancelRoundCause(timeoutErr)
 				}
-				if context.Cause(roundCtx) == timeoutErr {
+				if err != nil && context.Cause(roundCtx) == timeoutErr {
 					err = timeoutErr
-					// 超时与响应返回同时发生时舍弃尚未提交的流结果, 避免把超时误记为成功。
+					// Close a partial response returned together with an error.
 					if result != nil && result.events != nil {
 						result.events.Close()
 						if result.closeIdle != nil {
@@ -268,6 +357,15 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 				} else if context.Cause(roundCtx) != nil || errors.Is(err, context.DeadlineExceeded) {
 					category = "timeout"
 				}
+				failure := classifyFailure(err, category == "timeout")
+				if category != "interrupted" {
+					category = failure.reason
+					lastFailure = failure
+				}
+				if category != "interrupted" && failure.code >= 400 && failure.code <= 599 {
+					meter.last.UpstreamStatus = failure.code
+				}
+				meter.finishRound(category, nil, "")
 				request.finishRound(err.Error(), category)
 				// 父上下文结束说明客户端已经取消, 归还探测占用并以取消终态结束请求。
 				if ctx.Err() != nil {
@@ -295,13 +393,32 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 					failures = 1
 				}
 				// 达到总尝试次数时成员进入冷却并立即重新选路, 否则等待后重试。
-				if recordRouteFailure(group, item.ID, failures) {
+				if guarded && failure.reason == "client" {
+					releaseRouteProbe(group, item.ID)
+					failAdmission(c, request, failure.code, "invalid_request_error", "Upstream rejected the request. Check parameters and context length.")
+					return
+				}
+				var cooled bool
+				if guarded {
+					cooled = choice.penalize(group, failure, failures)
+					if failure.code == 429 {
+						routeMu.Lock()
+						if p := penalties[choice.scope(false)]; p != nil {
+							limitedUntil = p.until
+						}
+						routeMu.Unlock()
+					}
+					releaseRouteProbe(group, item.ID)
+				} else {
+					cooled = recordRouteFailure(group, item.ID, failures)
+				}
+				if cooled {
 					hint.retry = 0
 					continue
 				}
 				hint.retry = item.ID
 				releaseSlot()
-				if !request.wait(ctx, group.RelayConfig.MemberRetryIntervalSeconds) {
+				if !waitFor(group.RelayConfig.MemberRetryIntervalSeconds) {
 					return
 				}
 				continue
@@ -323,16 +440,20 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			}
 			roundWaitTime := time.Since(roundStartedAt).Milliseconds() // 流式响应统计到启动事件可以提交为止。
 			// 上游成功后解除该成员的冷却与探测占用, 并按路由配置开始亲和。
+			choice.succeeded()
 			recordRouteSuccess(group, item.ID)
 			noteRouteSuccess(group, item, time.Since(roundStartedAt))
 			rememberResponse := func(data []byte, path string) {
-				if group.Mode != model.GroupModeSmart || requestProtocol != model.ProtocolOpenAIResponse {
+				if (group.Mode != model.GroupModeSmart && !guarded) || requestProtocol != model.ProtocolOpenAIResponse {
 					return
 				}
 				if id := gjson.GetBytes(data, path).Str; id != "" {
 					scope := sessionScope{group.ID, hintDigest(request.apiKeyID, requestProtocol, "response", id)}
 					routeMu.Lock()
-					bindLocked(scope, item, time.Now())
+					if pin := bindLocked(scope, item, time.Now()); pin != nil {
+						pin.warm = true
+						pin.keyID = choice.keyID
+					}
 					routeMu.Unlock()
 				}
 			}
@@ -354,6 +475,7 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 				_ = op.ChannelStatsUpdate(channel.ID, metrics)
 				_ = op.ChannelModelStatsUpdate(channelModel.ID, metrics)
 				_ = op.ChannelKeyStatsUpdate(channelKey.ID, metrics)
+				meter.finishRound("", result.usage, channelModel.Name)
 				rememberResponse(result.body, "id")
 				request.markCommitted(false)
 				n, err := c.Writer.Write(result.body)
@@ -396,6 +518,8 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 						break
 					}
 					if !committed {
+						meter.last.FirstMS = time.Since(request.StartedAt).Milliseconds()
+						meter.last.FirstCount = 1
 						request.markCommitted(true)
 						committed = true
 					}
@@ -436,6 +560,13 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			// 流式响应结束并聚合出用量后, 按最终结果完成本轮渠道和成员统计。
 			metrics := usageMetrics(channelModel.Name, result.usage)
 			metrics.WaitTime = roundWaitTime
+			reason := ""
+			if err != nil && ctx.Err() != nil {
+				reason = "interrupted"
+			} else if err != nil {
+				reason = classifyFailure(err, false).reason
+			}
+			meter.finishRound(reason, result.usage, channelModel.Name)
 			if err == nil {
 				metrics.RequestSuccess = 1
 			} else {
@@ -471,4 +602,8 @@ func rejectRequest(c *gin.Context, inbound transformer.Inbound, err error) {
 	})
 	c.Data(response.StatusCode, "application/json", response.Body)
 	c.Abort()
+}
+
+func retrySeconds(d time.Duration) string {
+	return strconv.Itoa(max(1, int((d+time.Second-1)/time.Second)))
 }

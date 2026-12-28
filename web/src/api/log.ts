@@ -125,6 +125,74 @@ export function useLogRequestBody(id: number, startedAt: string, enabled: boolea
     });
 }
 
+// RoutingStatsRow 是按小时、分组、渠道、凭证和模型聚合后的路由统计行。
+export interface RoutingStatsRow {
+    hour: number;
+    group_id: number;
+    channel_id: number;
+    channel_key_id: number;
+    model_id: number;
+    upstream_status: number;
+    attempts: number;
+    failures: number;
+    retries: number;
+    switches: number;
+    after_switch: number;
+    with_usage: number;
+    input_tokens: number;
+    cache_input: number;
+    cached_tokens: number;
+    write_tokens: number;
+    switch_input: number;
+    switch_cached: number;
+    wait_ms: number;
+    retry_ms: number;
+    first_ms: number;
+    first_count: number;
+    duration_ms: number;
+    requests: number;
+    client_errors: number;
+    auth_errors: number;
+    rate_limits: number;
+    timeouts: number;
+    server_errors: number;
+    other_errors: number;
+    cost: number;
+}
+
+// RoutingStatsHealth 是单个渠道凭证的并发占用与冷却健康状态。
+export interface RoutingStatsHealth {
+    channel_key_id: number;
+    channel_id: number;
+    name: string;
+    score: number;
+    probing: boolean;
+    active: number;
+    limit: number;
+    reason: string;
+    until: number;
+    failures: number;
+}
+
+// RoutingStatsResponse 是路由统计接口返回的聚合行与凭证健康列表。
+export interface RoutingStatsResponse {
+    models?: Record<number, string>;
+    channels?: Record<number, string>;
+    rows?: RoutingStatsRow[] | null;
+    health?: RoutingStatsHealth[] | null;
+}
+
+// useRoutingStats 查询最近若干小时的路由聚合统计。
+export function useRoutingStats(hours = 24) {
+    const safeHours = Number.isFinite(hours) && hours >= 1 ? Math.floor(hours) : 24;
+    return useQuery({
+        queryKey: ['logs', 'routing-stats', safeHours],
+        queryFn: () => apiRequest<RoutingStatsResponse>(`/api/v1/stats/routing?hours=${safeHours}`),
+        staleTime: 15_000,
+        refetchInterval: 30_000,
+    });
+}
+
 // useLogResponseBody 在调用方启用时获取指定日志的最终响应体。
 export function useLogResponseBody(id: number, startedAt: string, enabled: boolean) {
     return useQuery({

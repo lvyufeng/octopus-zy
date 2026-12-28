@@ -531,9 +531,12 @@ func syncChannelKeys(tx *gorm.DB, channelID int, requested []model.ChannelKeyCon
 	}
 	for _, requestedKey := range requested {
 		if current, ok := existingByName[requestedKey.Name]; ok {
-			if current.Key != requestedKey.Key || current.Enabled != requestedKey.Enabled {
+			if requestedKey.MaxConcurrency == nil {
+				requestedKey.MaxConcurrency = current.MaxConcurrency
+			}
+			if current.Key != requestedKey.Key || current.Enabled != requestedKey.Enabled || current.ConcurrencyLimit() != requestedKey.ConcurrencyLimit() {
 				if err := tx.Model(&model.ChannelKey{}).Where("id = ?", current.ID).
-					Updates(map[string]any{"key": requestedKey.Key, "enabled": requestedKey.Enabled}).Error; err != nil {
+					Updates(map[string]any{"key": requestedKey.Key, "enabled": requestedKey.Enabled, "max_concurrency": requestedKey.ConcurrencyLimit()}).Error; err != nil {
 					return fmt.Errorf("failed to update channel key: %w", err)
 				}
 			}

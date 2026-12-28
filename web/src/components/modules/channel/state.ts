@@ -11,7 +11,7 @@ export type ChannelFormState = {
     openai_chat_completion_path: string;
     openai_response_path: string;
     anthropic_message_path: string;
-    keys: { name: string; key: string; enabled: boolean }[];
+    keys: { name: string; key: string; enabled: boolean; max_concurrency: string }[];
     models: string[];
     grants: Map<string, number>; // 键为 grantKey(模型名, 凭据名), 值为 Protocol 位掩码。
     custom_header: ChannelDetail['custom_header'];
@@ -56,7 +56,7 @@ export function fromChannel(channel: ChannelDetail): ChannelFormState {
         openai_chat_completion_path: channel.openai_chat_completion_path,
         openai_response_path: channel.openai_response_path,
         anthropic_message_path: channel.anthropic_message_path,
-        keys: channel.keys.map(({ name, key, enabled }) => ({ name, key, enabled })),
+        keys: channel.keys.map(({ name, key, enabled, max_concurrency }) => ({ name, key, enabled, max_concurrency: String(max_concurrency ?? 0) })),
         models: [...channel.models],
         grants: new Map(channel.grants.map((g) => [grantKey(g.model_name, g.key_name), g.protocols])),
         custom_header: channel.custom_header,
@@ -94,7 +94,7 @@ export function toChannelDetail(state: ChannelFormState, id: number): ChannelDet
     return {
         ...toChannelConfig(state),
         id,
-        keys: state.keys.map(({ name, key, enabled }) => ({ name: name.trim(), key: key.trim(), enabled })),
+        keys: state.keys.map(({ name, key, enabled, max_concurrency }) => ({ name: name.trim(), key: key.trim(), enabled, max_concurrency: Number(max_concurrency) })),
         models: [...state.models],
         grants: [...state.grants]
             .filter(([, protocols]) => protocols !== 0)

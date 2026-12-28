@@ -4,6 +4,7 @@ import (
 	"github.com/bestruirui/octopus/internal/conf"
 	"github.com/bestruirui/octopus/internal/db"
 	"github.com/bestruirui/octopus/internal/op"
+	"github.com/bestruirui/octopus/internal/relay"
 	"github.com/bestruirui/octopus/internal/server"
 	"github.com/bestruirui/octopus/internal/task"
 	"github.com/bestruirui/octopus/internal/utils/shutdown"
@@ -36,6 +37,9 @@ var startCmd = &cobra.Command{
 			return
 		}
 		shutdown.Register(op.SaveCache)
+		// 关闭顺序（后注册先执行）：server.Close -> StopRoutingStats -> op.SaveCache -> db.Close。
+		relay.StartRoutingStats()
+		shutdown.Register(relay.StopRoutingStats)
 
 		if err := op.UserInit(); err != nil {
 			log.Errorf("user init error: %v", err)

@@ -113,6 +113,10 @@ export const GroupCard = memo(function GroupCard({ group, now }: { group: Group;
         if (values.name !== group.name) payload.name = values.name;
         if (values.mode !== group.mode) payload.mode = values.mode;
         if (
+            values.relay_config.guarded_routing !== group.relay_config.guarded_routing ||
+            values.relay_config.max_total_attempts !== group.relay_config.max_total_attempts ||
+            values.relay_config.retry_budget_seconds !== group.relay_config.retry_budget_seconds ||
+            values.relay_config.long_context_tokens !== group.relay_config.long_context_tokens ||
             values.relay_config.member_max_attempts !== group.relay_config.member_max_attempts ||
             values.relay_config.member_retry_interval_seconds !== group.relay_config.member_retry_interval_seconds ||
             values.relay_config.member_non_stream_response_timeout_seconds !== group.relay_config.member_non_stream_response_timeout_seconds ||

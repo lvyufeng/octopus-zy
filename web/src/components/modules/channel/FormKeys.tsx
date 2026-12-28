@@ -61,7 +61,7 @@ export function FormKeys({ state, setState }: {
         // 名称在渠道内唯一, 递增取一个未占用的默认名。
         let n = state.keys.length + 1;
         while (state.keys.some((k) => k.name === `key-${n}`)) n += 1;
-        setState({ ...state, keys: [...state.keys, { name: `key-${n}`, key: '', enabled: true }] });
+        setState({ ...state, keys: [...state.keys, { name: `key-${n}`, key: '', enabled: true, max_concurrency: '0' }] });
         setDraft({ name: `key-${n}`, key: '' });
         setEditing(state.keys.length);
     };
@@ -101,8 +101,8 @@ export function FormKeys({ state, setState }: {
                         </IconButton>
                     </div>
                 ) : (
-                    <div key={index} className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
-                        <span className="text-sm font-medium truncate w-32">{channelKey.name}</span>
+                    <div key={index} className="flex flex-wrap items-center gap-2 rounded-xl border border-border px-3 py-2">
+                        <span className="text-sm font-medium truncate max-w-32">{channelKey.name}</span>
                         <span className="text-xs font-mono text-muted-foreground flex-1 truncate">
                             {channelKey.key ? maskKey(channelKey.key) : t('keyEmpty')}
                         </span>
@@ -140,6 +140,20 @@ export function FormKeys({ state, setState }: {
                         >
                             <Trash2 className="size-4" />
                         </IconButton>
+                        <label className="flex w-full items-center justify-between gap-2 text-xs text-muted-foreground">
+                            {t('keyConcurrency')}
+                            <Input
+                                aria-label={t('keyConcurrency') + ' · ' + channelKey.name}
+                                inputMode="numeric"
+                                className="h-8 w-24 rounded-lg text-right tabular-nums"
+                                value={channelKey.max_concurrency}
+                                aria-invalid={!/^\d+$/.test(channelKey.max_concurrency) || Number(channelKey.max_concurrency) > 1_000_000}
+                                onChange={(e) => setState({
+                                    ...state,
+                                    keys: state.keys.map((k, i) => i === index ? { ...k, max_concurrency: e.target.value } : k),
+                                })}
+                            />
+                        </label>
                     </div>
                 ))}
             </div>

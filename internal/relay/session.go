@@ -85,6 +85,8 @@ type binding struct {
 	itemID, grantID int
 	lastUsed        time.Time
 	inFlight        int
+	warm            bool // At least one upstream response was committed.
+	keyID           int
 }
 
 // These structures share routeMu with capacity selection. Insert at admission,

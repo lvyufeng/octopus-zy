@@ -122,7 +122,7 @@ func sendPassthroughStream(ctx context.Context, format llm.APIFormat, request *h
 		if readErr != nil {
 			return nil, readErr
 		}
-		return nil, fmt.Errorf("upstream responded %s: %s", response.Status, failure)
+		return nil, &httpclient.Error{StatusCode: response.StatusCode, Status: response.Status, Headers: response.Header.Clone(), Body: failure}
 	}
 
 	events := httpclient.NewDefaultSSEDecoder(ctx, response.Body)
@@ -248,6 +248,7 @@ func sendPassthroughStream(ctx context.Context, format llm.APIFormat, request *h
 
 // conversionMiddleware 保存跨协议 pipeline 单次调用需要应用和取得的状态。
 type conversionMiddleware struct {
+	upstreamErr              *httpclient.Error
 	pipeline.DummyMiddleware               // 提供本次无需处理的其余 pipeline 中间件方法。
 	channel                  model.Channel // 本轮上游请求使用的渠道配置。
 	format                   llm.APIFormat // 上游渠道协议, 用于校验统一响应终态。
@@ -269,6 +270,7 @@ func (m *conversionMiddleware) OnOutboundRawRequest(_ context.Context, request *
 func (m *conversionMiddleware) OnOutboundRawError(_ context.Context, err error) {
 	var failure *httpclient.Error
 	if errors.As(err, &failure) {
+		m.upstreamErr = failure
 		m.rawBody = slices.Clone(failure.Body)
 	}
 }
@@ -341,6 +343,9 @@ func sendConverted(ctx context.Context, format llm.APIFormat, raw *httpclient.Re
 	)
 	result, err := processor.Process(ctx, raw)
 	if err != nil {
+		if middleware.upstreamErr != nil {
+			return nil, fmt.Errorf("%w: %s", middleware.upstreamErr, middleware.rawBody)
+		}
 		if len(middleware.rawBody) > 0 {
 			return nil, fmt.Errorf("%w: %s", err, middleware.rawBody)
 		}

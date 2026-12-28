@@ -73,7 +73,7 @@ function ChannelFormFields({ channel, onBack }: { channel?: ChannelDetail; onBac
         && [state.openai_chat_completion_path, state.openai_response_path, state.anthropic_message_path]
             .every((path) => path === '' || path.startsWith('/'))
         && state.keys.length > 0
-        && state.keys.every((k) => k.key.trim() !== '')
+        && state.keys.every((k) => k.key.trim() !== '' && /^\d+$/.test(k.max_concurrency) && Number(k.max_concurrency) <= 1_000_000)
         && state.models.length > 0;
 
     const steps: { id: StepID; label: string }[] = [

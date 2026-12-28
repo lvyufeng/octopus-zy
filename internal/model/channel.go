@@ -52,10 +52,20 @@ type Channel struct {
 
 // 渠道凭据的可编辑配置; 名称在渠道内唯一, 整体替换时以它为匹配依据。
 // 与 ChannelConfig 同理, 库内实体与读写接口共用这一份定义。
+// ConcurrencyLimit returns zero for an unlimited credential. A nil value in
+// an edit from an older client preserves the stored limit.
+func (c ChannelKeyConfig) ConcurrencyLimit() int {
+	if c.MaxConcurrency == nil {
+		return 0
+	}
+	return *c.MaxConcurrency
+}
+
 type ChannelKeyConfig struct {
-	Name    string `json:"name" gorm:"not null;index:idx_channel_key,unique"` // 凭据名称, 界面展示与人工识别用。
-	Key     string `json:"key" gorm:"not null"`                               // 上游访问凭据。
-	Enabled bool   `json:"enabled" gorm:"default:true"`                       // 是否可用, 禁用后不参与选路但保留统计。
+	MaxConcurrency *int   `json:"max_concurrency" binding:"omitempty,min=0,max=1000000" gorm:"not null;default:0"`
+	Name           string `json:"name" gorm:"not null;index:idx_channel_key,unique"` // 凭据名称, 界面展示与人工识别用。
+	Key            string `json:"key" gorm:"not null"`                               // 上游访问凭据。
+	Enabled        bool   `json:"enabled" gorm:"default:true"`                       // 是否可用, 禁用后不参与选路但保留统计。
 }
 
 // 渠道下的一份上游凭据; 不同凭据通常对应不同的额度与计费。
@@ -92,9 +102,9 @@ type ChannelGrant struct {
 type ChannelDetail struct {
 	ID            int                  `json:"id"` // 渠道主键; 创建时提交 0, 由数据库分配。
 	ChannelConfig                      // 渠道自身的可编辑配置。
-	Keys          []ChannelKeyConfig   `json:"keys"`   // 渠道下的上游凭据。
-	Models        []string             `json:"models"` // 渠道提供的上游模型名称。
-	Grants        []ChannelGrantConfig `json:"grants"` // 渠道下的授权。
+	Keys          []ChannelKeyConfig   `json:"keys" binding:"dive"` // 渠道下的上游凭据。
+	Models        []string             `json:"models"`              // 渠道提供的上游模型名称。
+	Grants        []ChannelGrantConfig `json:"grants"`              // 渠道下的授权。
 }
 
 // 渠道授权的可编辑形状, 两侧按名称引用。

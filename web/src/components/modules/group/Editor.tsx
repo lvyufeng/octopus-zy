@@ -5,6 +5,7 @@ import * as AccordionPrimitive from '@radix-ui/react-accordion';
 import { Protocol, useChannelGrantList } from '@/api/channel';
 import { Button } from '@/components/ui/button';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Accordion, AccordionContent, AccordionItem } from '@/components/ui/accordion';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -25,7 +26,17 @@ export type GroupEditorValues = {
 };
 
 // defaultRelayConfig 提供创建分组时的前端初始配置。
+const guardFields = [
+    ['max_total_attempts', 'guardAttempts', 1, 20],
+    ['retry_budget_seconds', 'guardBudget', 1, 600],
+    ['long_context_tokens', 'guardThreshold', 1024, 2_000_000],
+] as const;
+
 const defaultRelayConfig: GroupRelayConfig = {
+    guarded_routing: false,
+    max_total_attempts: 4,
+    retry_budget_seconds: 90,
+    long_context_tokens: 32768,
     member_max_attempts: 2,
     member_retry_interval_seconds: 1,
     member_non_stream_response_timeout_seconds: 120,
@@ -339,6 +350,11 @@ export function GroupEditor({
         ...defaultRelayConfig,
         ...initial?.relay_config,
     }));
+    const [guard, setGuard] = useState(() => ({
+        max_total_attempts: String(relayConfig.max_total_attempts || defaultRelayConfig.max_total_attempts),
+        retry_budget_seconds: String(relayConfig.retry_budget_seconds || defaultRelayConfig.retry_budget_seconds),
+        long_context_tokens: String(relayConfig.long_context_tokens || defaultRelayConfig.long_context_tokens),
+    }));
     const [affinity, setAffinity] = useState(String(relayConfig.session_affinity_seconds || defaultRelayConfig.session_affinity_seconds));
     const [capacityWait, setCapacityWait] = useState(String(relayConfig.capacity_wait_seconds || defaultRelayConfig.capacity_wait_seconds));
     const [selectedMembers, setSelectedMembers] = useState<SelectedMember[]>(initial?.members ?? []);
@@ -391,7 +407,10 @@ export function GroupEditor({
 
     const validAffinity = /^\d+$/.test(affinity) && Number(affinity) >= 1 && Number(affinity) <= 86400;
     const validWait = /^\d+$/.test(capacityWait) && Number(capacityWait) >= 1 && Number(capacityWait) <= 300;
-    const isValid = groupKey.length > 0 && selectedMembers.length > 0 && validWait && (mode !== 'smart' || validAffinity);
+    const guarded = mode !== 'manual' && relayConfig.guarded_routing;
+    const invalidField = (value: string, min: number, max: number) => !/^\d+$/.test(value) || Number(value) < min || Number(value) > max;
+    const validGuard = guardFields.every(([key, , min, max]) => !invalidField(guard[key], min, max));
+    const isValid = (!guarded || validGuard) && groupKey.length > 0 && selectedMembers.length > 0 && validWait && (mode !== 'smart' || validAffinity);
 
     const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -401,6 +420,12 @@ export function GroupEditor({
             mode,
             relay_config: {
                 ...relayConfig,
+                guarded_routing: guarded,
+                ...(guarded && {
+                    max_total_attempts: Number(guard.max_total_attempts),
+                    retry_budget_seconds: Number(guard.retry_budget_seconds),
+                    long_context_tokens: Number(guard.long_context_tokens),
+                }),
                 session_affinity_seconds: validAffinity ? Number(affinity) : relayConfig.session_affinity_seconds,
                 capacity_wait_seconds: Number(capacityWait),
             },
@@ -470,6 +495,27 @@ export function GroupEditor({
                         </TabsContent>
 
                         <TabsContent value="relay" className="min-h-0 overflow-y-auto px-1">
+                            {mode !== 'manual' && (
+                                <section className="mb-5 space-y-3 rounded-xl border bg-muted/30 p-3">
+                                    <div className="flex items-center justify-between gap-3">
+                                        <label className="text-sm font-medium" htmlFor="group-guard">{t('form.guard')}</label>
+                                        <Switch id="group-guard" checked={guarded} onCheckedChange={(guarded_routing) =>
+                                            setRelayConfig((prev) => ({ ...prev, guarded_routing }))} />
+                                    </div>
+                                    <p className="text-xs text-muted-foreground">{t('form.guardHint')}</p>
+                                    {guarded && <div className="grid gap-3 md:grid-cols-3">
+                                        {guardFields.map(([key, label, min, max]) => (
+                                            <Field key={key}>
+                                                <FieldLabel htmlFor={'group-' + key}>{t('form.' + label)}</FieldLabel>
+                                                <Input id={'group-' + key} inputMode="numeric" value={guard[key]}
+                                                    aria-invalid={invalidField(guard[key], min, max)}
+                                                    onChange={(e) => setGuard({ ...guard, [key]: e.target.value })} />
+                                                <span className="text-xs text-muted-foreground">{min} – {max}</span>
+                                            </Field>
+                                        ))}
+                                    </div>}
+                                </section>
+                            )}
                             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                                 <Field>
                                     <FieldLabel htmlFor="group-retry-count">

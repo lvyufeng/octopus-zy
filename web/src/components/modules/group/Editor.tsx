@@ -32,6 +32,8 @@ const defaultRelayConfig: GroupRelayConfig = {
     member_stream_first_event_timeout_seconds: 30,
     member_cooldown_seconds: 60,
     member_affinity_seconds: 0,
+    session_affinity_seconds: 1800,
+    capacity_wait_seconds: 15,
 };
 
 // PROTOCOL_TAGS 是凭据行上的协议标识。
@@ -337,6 +339,8 @@ export function GroupEditor({
         ...defaultRelayConfig,
         ...initial?.relay_config,
     }));
+    const [affinity, setAffinity] = useState(String(relayConfig.session_affinity_seconds || defaultRelayConfig.session_affinity_seconds));
+    const [capacityWait, setCapacityWait] = useState(String(relayConfig.capacity_wait_seconds || defaultRelayConfig.capacity_wait_seconds));
     const [selectedMembers, setSelectedMembers] = useState<SelectedMember[]>(initial?.members ?? []);
     const [removingIds, setRemovingIds] = useState<Set<string>>(new Set());
 
@@ -385,7 +389,9 @@ export function GroupEditor({
         setRemovingIds(new Set());
     }, []);
 
-    const isValid = groupKey.length > 0 && selectedMembers.length > 0;
+    const validAffinity = /^\d+$/.test(affinity) && Number(affinity) >= 1 && Number(affinity) <= 86400;
+    const validWait = /^\d+$/.test(capacityWait) && Number(capacityWait) >= 1 && Number(capacityWait) <= 300;
+    const isValid = groupKey.length > 0 && selectedMembers.length > 0 && validWait && (mode !== 'smart' || validAffinity);
 
     const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -393,7 +399,11 @@ export function GroupEditor({
         onSubmit({
             name: groupName,
             mode,
-            relay_config: relayConfig,
+            relay_config: {
+                ...relayConfig,
+                session_affinity_seconds: validAffinity ? Number(affinity) : relayConfig.session_affinity_seconds,
+                capacity_wait_seconds: Number(capacityWait),
+            },
             members: selectedMembers,
         });
     };
@@ -416,7 +426,7 @@ export function GroupEditor({
                         <Field>
                             <FieldLabel htmlFor="group-mode">
                                 {t('form.mode')}
-                                <FieldHelp text={t('form.modeHint')} />
+                                <FieldHelp text={t(mode === 'smart' ? 'form.smartHint' : 'form.modeHint')} />
                             </FieldLabel>
                             <Select
                                 value={mode}
@@ -428,6 +438,7 @@ export function GroupEditor({
                                 <SelectContent>
                                     <SelectItem value="manual">{t('form.manual')}</SelectItem>
                                     <SelectItem value="failover">{t('form.failover')}</SelectItem>
+                                    <SelectItem value="smart">{t('form.smart')}</SelectItem>
                                 </SelectContent>
                             </Select>
                         </Field>
@@ -555,22 +566,54 @@ export function GroupEditor({
                                         className="rounded-xl"
                                     />
                                 </Field>
+                                {mode === 'smart' ? (
+                                    <Field>
+                                        <FieldLabel htmlFor="group-session-affinity">
+                                            {t('form.sessionAffinity')}
+                                            <FieldHelp text={t('form.sessionAffinityHint')} />
+                                        </FieldLabel>
+                                        <Input
+                                            id="group-session-affinity"
+                                            inputMode="numeric"
+                                            value={affinity}
+                                            aria-invalid={!validAffinity}
+                                            onChange={(event) => setAffinity(event.target.value)}
+                                            className="rounded-xl"
+                                        />
+                                        <p className="text-xs text-muted-foreground">{t('form.smartHint')}</p>
+                                    </Field>
+                                ) : (
+                                    <Field>
+                                        <FieldLabel htmlFor="group-affinity">
+                                            {t('form.affinity')}
+                                            <FieldHelp text={t('form.affinityHint')} />
+                                        </FieldLabel>
+                                        <Input
+                                            id="group-affinity"
+                                            type="number"
+                                            inputMode="numeric"
+                                            min={0}
+                                            step={1}
+                                            value={String(relayConfig.member_affinity_seconds)}
+                                            onChange={(event) => {
+                                                const value = Number.parseInt(event.target.value, 10);
+                                                setRelayConfig((prev) => ({ ...prev, member_affinity_seconds: Number.isFinite(value) && value >= 0 ? value : 0 }));
+                                            }}
+                                            className="rounded-xl"
+                                        />
+                                    </Field>
+                                )}
                                 <Field>
-                                    <FieldLabel htmlFor="group-affinity">
-                                        {t('form.affinity')}
-                                        <FieldHelp text={t('form.affinityHint')} />
+                                    <FieldLabel htmlFor="group-capacity-wait">
+                                        {t('form.capacityWait')}
+                                        <FieldHelp text={t('form.capacityWaitHint')} />
                                     </FieldLabel>
                                     <Input
-                                        id="group-affinity"
-                                        type="number"
+                                        id="group-capacity-wait"
                                         inputMode="numeric"
-                                        min={0}
-                                        step={1}
-                                        value={String(relayConfig.member_affinity_seconds)}
-                                        onChange={(event) => {
-                                            const value = Number.parseInt(event.target.value, 10);
-                                            setRelayConfig((prev) => ({ ...prev, member_affinity_seconds: Number.isFinite(value) && value >= 0 ? value : 0 }));
-                                        }}
+                                        value={capacityWait}
+                                        aria-invalid={!validWait}
+                                        onChange={(event) => setCapacityWait(event.target.value)}
                                         className="rounded-xl"
                                     />
                                 </Field>

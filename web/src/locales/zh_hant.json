@@ -334,7 +334,7 @@
         "form": {
             "name": "分組名稱",
             "mode": "路由模式",
-            "modeHint": "手動固定選中成員。故障轉移記住執行順序，故障時先試健康成員，全部失敗後再探測失敗成員",
+            "modeHint": "手動固定成員，故障轉移依優先順序選擇，智慧調度為新工作階段分流並優先重用原成員。",
             "manual": "手動",
             "failover": "故障轉移",
             "members": "成員",
@@ -354,7 +354,13 @@
             "items": "成員順序",
             "addItem": "新增模型",
             "autoAdd": "自動新增",
-            "clear": "清空"
+            "clear": "清空",
+            "smart": "智慧調度",
+            "smartHint": "同一工作階段優先沿用原成員，減少重複預填充。滿載時等候，故障時允許切換。",
+            "sessionAffinity": "工作階段親和（1–86400 秒）",
+            "sessionAffinityHint": "工作階段閒置多久後解除綁定。實際前綴快取的有效期由上游決定。",
+            "capacityWait": "滿載等候（1–300 秒）",
+            "capacityWaitHint": "渠道持續滿載時的最長等候時間，逾時回傳 HTTP 429。"
         }
     },
     "model": {
@@ -423,6 +429,36 @@
             "waitingChannelSelection": "正在等待選擇供應源",
             "waitingResponse": "正在等待上游回應",
             "responseStreaming": "上游已回應，串流傳輸正在進行"
+        },
+        "live": {
+            "all": "全部日誌",
+            "monitor": "即時監控",
+            "inFlight": "轉發中",
+            "streaming": "串流輸出",
+            "queued": "等候名額",
+            "channels": "渠道負載",
+            "requests": "進行中的請求",
+            "empty": "暫無進行中的請求",
+            "unlimited": "不限",
+            "elapsed": "已用時",
+            "firstToken": "首 Token",
+            "eventsPerSec": "事件/秒",
+            "round": "輪次",
+            "manual": "手動指定",
+            "failover": "故障轉移",
+            "balanced": "新分配",
+            "affinity": "沿用原成員",
+            "recovery": "復原探測",
+            "waiting": "等候回應",
+            "retrying": "選路中",
+            "stop": "中止",
+            "confirmStop": "確認中止請求？",
+            "stopFailed": "中止請求失敗",
+            "error": "失敗",
+            "timeout": "逾時",
+            "interrupted": "已中斷",
+            "cacheRead": "快取讀取占比",
+            "cacheHint": "按最近最多 50 筆回報快取用量的成功請求計算，已快取輸入占總輸入的比例。目前有 {count} 筆。"
         }
     },
     "channel": {
@@ -494,7 +530,10 @@
             "backToStats": "返回統計",
             "grantClearAll": "清空全部模型",
             "modelRemove": "移除模型",
-            "grantRemove": "移除該憑據的授權"
+            "grantRemove": "移除該憑據的授權",
+            "maxConcurrency": "渠道並行上限",
+            "maxConcurrencyHint": "同一渠道的所有模型和憑證共用上限，0 表示不限制。",
+            "maxConcurrencyInvalid": "請輸入 0 到 1000000 之間的整數。"
         }
     }
 }

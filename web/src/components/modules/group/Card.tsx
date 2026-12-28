@@ -118,7 +118,9 @@ export const GroupCard = memo(function GroupCard({ group, now }: { group: Group;
             values.relay_config.member_non_stream_response_timeout_seconds !== group.relay_config.member_non_stream_response_timeout_seconds ||
             values.relay_config.member_stream_first_event_timeout_seconds !== group.relay_config.member_stream_first_event_timeout_seconds ||
             values.relay_config.member_cooldown_seconds !== group.relay_config.member_cooldown_seconds ||
-            values.relay_config.member_affinity_seconds !== group.relay_config.member_affinity_seconds
+            values.relay_config.member_affinity_seconds !== group.relay_config.member_affinity_seconds ||
+            values.relay_config.session_affinity_seconds !== group.relay_config.session_affinity_seconds ||
+            values.relay_config.capacity_wait_seconds !== group.relay_config.capacity_wait_seconds
         ) payload.relay_config = values.relay_config;
         // 成员集合与顺序有任一处不同就整体提交; 后端按授权主键匹配, 已有成员保留其主键与统计。
         const nextGrantIDs = values.members.map((m) => m.channel_grant_id);
@@ -156,6 +158,9 @@ export const GroupCard = memo(function GroupCard({ group, now }: { group: Group;
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
+                    {group.mode === 'smart' && (
+                        <span className="rounded-md bg-primary/10 px-1.5 py-1 text-xs font-medium text-primary">{t('form.smart')}</span>
+                    )}
                     <MorphingDialog>
                         {/* trigger 自身渲染 motion.div 承担弹窗形变, 故由它出元素, IconButton 只补样式。 */}
                         <IconButton asChild className="size-7">

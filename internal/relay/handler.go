@@ -20,6 +20,7 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
+	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
@@ -81,10 +82,22 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 		}
 		request := newRequestState(c.Request.Context(), metadata.Model, reasoningEffort, group.ID, requestProtocol, string(raw.Body), c.GetInt("api_key_id"))
 		ctx := request.requestCtx
+		var hint routeHint
+		var identified bool
+		var capacityDeadline time.Time
+		var release func()
+		releaseSlot := func() {
+			if release != nil {
+				release()
+				release = nil
+			}
+		}
+		defer releaseSlot()
 		failedItemID := 0 // 当前累计连续失败次数的成员 ID。
 		failures := 0     // 该成员包含首次请求的连续失败次数。
 
 		for {
+			releaseSlot()
 			if ctx.Err() != nil {
 				request.markCanceled(ctx.Err(), "", nil)
 				return
@@ -99,10 +112,56 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 				continue
 			}
 
-			// 手动模式取人工指定的成员, 故障转移模式按优先级选择未禁用且不在冷却中的成员。
-			// 没有目标时等待重新选择, 期间人工切换渠道, 补齐成员或成员冷却到期即可让请求继续。
-			item := pickGroupItem(group)
+			if group.Mode == model.GroupModeSmart && !identified {
+				hint.session = sessionKey(c.Request.Header, raw.Body, requestProtocol, request.apiKeyID)
+				if requestProtocol == model.ProtocolOpenAIResponse {
+					if prev := gjson.GetBytes(raw.Body, "previous_response_id").Str; prev != "" {
+						hint.previous = hintDigest(request.apiKeyID, requestProtocol, "response", prev)
+					}
+				}
+				identified = true
+			}
+			choice := reserveRoute(group, hint)
+			release = choice.release
+			item := choice.item
+			if choice.missingResponse {
+				failAdmission(c, request, http.StatusConflict, "invalid_request_error", "Previous response route unavailable. Resubmit the conversation without previous_response_id.")
+				return
+			}
+			if choice.ready != nil {
+				request.waitingFor(choice)
+				if capacityDeadline.IsZero() {
+					seconds := group.RelayConfig.CapacityWaitSeconds
+					if seconds < 1 {
+						seconds = model.DefaultGroupRelayConfig().CapacityWaitSeconds
+					}
+					capacityDeadline = time.Now().Add(time.Duration(seconds) * time.Second)
+				}
+				remaining := time.Until(capacityDeadline)
+				if remaining <= 0 {
+					c.Header("Retry-After", "1")
+					failAdmission(c, request, http.StatusTooManyRequests, "rate_limit_error", "Channel concurrency limit exceeded")
+					return
+				}
+				// A slot release wakes waiters immediately. Recheck periodically
+				// for edits to limits, membership or routing mode.
+				select {
+				case <-ctx.Done():
+					request.markCanceled(ctx.Err(), "", nil)
+					return
+				case <-choice.ready:
+				case <-time.After(min(remaining, time.Second)):
+				}
+				continue
+			}
+			capacityDeadline = time.Time{}
 			if item.ID == 0 {
+				request.waitingFor(routeChoice{})
+				if group.Mode == model.GroupModeSmart {
+					c.Header("Retry-After", "1")
+					failAdmission(c, request, http.StatusServiceUnavailable, "overloaded_error", "No healthy channel available")
+					return
+				}
 				if !request.wait(ctx, group.RelayConfig.MemberRetryIntervalSeconds) {
 					return
 				}
@@ -113,6 +172,8 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			// ChannelGrantGet 一次校验齐这几种情况, 取到的授权必然可直接转发, 无需再逐项检查。
 			grant, err := op.ChannelGrantGet(item.ChannelGrantID)
 			if err != nil {
+				releaseSlot()
+				releaseRouteProbe(group, item.ID)
 				if !request.wait(ctx, group.RelayConfig.MemberRetryIntervalSeconds) {
 					return
 				}
@@ -124,6 +185,8 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			// 成员指向的渠道已被删除时同样等待, 该成员可能很快被改回可用渠道。
 			channel, err := op.ChannelGet(channelModel.ChannelID)
 			if err != nil {
+				releaseSlot()
+				releaseRouteProbe(group, item.ID)
 				if !request.wait(ctx, group.RelayConfig.MemberRetryIntervalSeconds) {
 					return
 				}
@@ -157,7 +220,7 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			cancelRound := func() {
 				cancelRoundCause(context.Canceled)
 			}
-			request.startRound(cancelRound, channel.Name+" · "+channelKey.Name, channelModel.Name, targetProtocol)
+			request.startRound(choice, cancelRound, channel.Name+" · "+channelKey.Name, channelModel.Name, targetProtocol)
 
 			roundStartedAt := time.Now() // 本轮上游调用的开始时间, 用于统计首个有效响应耗时。
 
@@ -199,7 +262,13 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 
 			if err != nil {
 				// 记录本轮上游调用已经结束及其失败原因。
-				request.finishRound(err.Error())
+				category := "error"
+				if context.Cause(roundCtx) == context.Canceled || ctx.Err() != nil {
+					category = "interrupted"
+				} else if context.Cause(roundCtx) != nil || errors.Is(err, context.DeadlineExceeded) {
+					category = "timeout"
+				}
+				request.finishRound(err.Error(), category)
 				// 父上下文结束说明客户端已经取消, 归还探测占用并以取消终态结束请求。
 				if ctx.Err() != nil {
 					releaseRouteProbe(group, item.ID)
@@ -227,24 +296,46 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 				}
 				// 达到总尝试次数时成员进入冷却并立即重新选路, 否则等待后重试。
 				if recordRouteFailure(group, item.ID, failures) {
+					hint.retry = 0
 					continue
 				}
+				hint.retry = item.ID
+				releaseSlot()
 				if !request.wait(ctx, group.RelayConfig.MemberRetryIntervalSeconds) {
 					return
 				}
 				continue
 			}
 			// 记录本轮已经取得可提交的上游响应。
-			request.finishRound("")
+			request.finishRound("", "")
 			// 请求级取消可能与上游成功同时到达, 此时不应提交响应或继续重试。
 			if ctx.Err() != nil {
 				releaseRouteProbe(group, item.ID)
+				if result.events != nil {
+					result.events.Close()
+				}
+				if result.closeIdle != nil {
+					result.closeIdle()
+				}
+				cancelRound()
 				request.markCanceled(ctx.Err(), "", result.usage)
 				return
 			}
 			roundWaitTime := time.Since(roundStartedAt).Milliseconds() // 流式响应统计到启动事件可以提交为止。
 			// 上游成功后解除该成员的冷却与探测占用, 并按路由配置开始亲和。
 			recordRouteSuccess(group, item.ID)
+			noteRouteSuccess(group, item, time.Since(roundStartedAt))
+			rememberResponse := func(data []byte, path string) {
+				if group.Mode != model.GroupModeSmart || requestProtocol != model.ProtocolOpenAIResponse {
+					return
+				}
+				if id := gjson.GetBytes(data, path).Str; id != "" {
+					scope := sessionScope{group.ID, hintDigest(request.apiKeyID, requestProtocol, "response", id)}
+					routeMu.Lock()
+					bindLocked(scope, item, time.Now())
+					routeMu.Unlock()
+				}
+			}
 			// 同协议透传时原样返回上游响应头; 跨协议响应没有需要透传的响应头。
 			for key, values := range result.header {
 				c.Writer.Header()[key] = values
@@ -263,6 +354,7 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 				_ = op.ChannelStatsUpdate(channel.ID, metrics)
 				_ = op.ChannelModelStatsUpdate(channelModel.ID, metrics)
 				_ = op.ChannelKeyStatsUpdate(channelKey.ID, metrics)
+				rememberResponse(result.body, "id")
 				request.markCommitted(false)
 				n, err := c.Writer.Write(result.body)
 				if err == nil && n != len(result.body) {
@@ -292,6 +384,9 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			committed := false
 			for {
 				if event != nil {
+					if last || len(chunks) == 0 {
+						rememberResponse(event.Data, "response.id")
+					}
 					chunks = append(chunks, event)
 					// 每个事件计一个输出字符供日志页展示, 按节流间隔发布。
 					request.addOutput()
@@ -332,6 +427,7 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 				result.closeIdle()
 			}
 			cancelRound()
+			releaseSlot()
 			// 使用客户端协议转换器聚合已转发事件, 统一取得最终响应正文和用量。
 			responseBody, meta, aggregateErr := inbound.AggregateStreamChunks(context.WithoutCancel(ctx), chunks)
 			if aggregateErr == nil {
@@ -360,6 +456,11 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			return
 		}
 	}
+}
+
+func failAdmission(c *gin.Context, r *RequestState, status int, typ, message string) {
+	r.markFailed(errors.New(message), "", nil)
+	c.AbortWithStatusJSON(status, gin.H{"type": "error", "error": gin.H{"type": typ, "message": message}})
 }
 
 // rejectRequest 以客户端协议的错误格式返回请求级失败, 用于尚未登记状态因而无需定稿的请求。

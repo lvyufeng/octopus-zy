@@ -20,6 +20,8 @@ type RouteState struct {
 	AffinityUntil int64         `json:"affinity_until"`  // 当前路由的亲和截止 Unix 毫秒时间, 0 表示无亲和; 手动模式恒为 0。
 	Cooldowns     map[int]int64 `json:"cooldowns"`       // 尚未恢复的失败成员 ID 对应的冷却截止 Unix 毫秒时间; 有条目即表示尚未恢复, 到期后仅作为探测候选。
 
+	cursor        int
+	latency       map[int]time.Duration
 	affinityArmed bool // 当前路由下一次成功后是否开始亲和, 仅故障切换后为真。
 }
 
@@ -61,6 +63,11 @@ func ResetRouteState(groupID int) {
 	defer routeMu.Unlock()
 
 	delete(routes, groupID)
+	for scope, el := range sessionIndex {
+		if scope.groupID == groupID {
+			dropBindingLocked(el)
+		}
+	}
 }
 
 // pickGroupItem 按分组模式选择本轮目标成员, 没有可用成员时返回零值; group.Items 已按 Priority 升序排列。
@@ -148,7 +155,7 @@ func recordRouteSuccess(group model.Group, itemID int) {
 	if route.ProbeItemID == itemID {
 		route.ProbeItemID = 0
 		delete(route.Cooldowns, itemID)
-		if route.CurrentItemID == 0 || isCooling(route, route.CurrentItemID) {
+		if group.Mode == model.GroupModeFailover && (route.CurrentItemID == 0 || isCooling(route, route.CurrentItemID)) {
 			route.CurrentItemID = itemID
 			route.AffinityUntil = 0
 		}
@@ -222,6 +229,11 @@ func groupRouteLocked(group model.Group) *RouteState {
 	items := make(map[int]bool, len(group.Items))
 	for _, item := range group.Items {
 		items[item.ID] = true
+	}
+	for itemID := range route.latency {
+		if !items[itemID] {
+			delete(route.latency, itemID)
+		}
 	}
 	for itemID := range route.Cooldowns {
 		if !items[itemID] {

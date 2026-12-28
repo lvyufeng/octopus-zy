@@ -23,6 +23,13 @@ const (
 	StatusCanceled  Status = "canceled"  // 客户端提前断开或取消。
 )
 
+// RouteAttempt records only a coarse failure category, never an upstream payload.
+type RouteAttempt struct {
+	Round   int    `json:"round"`
+	Channel string `json:"channel"`
+	Reason  string `json:"reason"`
+}
+
 // 客户端请求的完整进程内状态, 同时作为状态流的消息形状; 上半部分在请求到达时写入并在结束时定稿, 下半部分每轮循环覆盖。
 type RequestState struct {
 	ID                 uint64         `json:"id"`                   // 请求在当前进程内的唯一标识。
@@ -32,22 +39,29 @@ type RequestState struct {
 	FirstTokenDuration time.Duration  `json:"first_token_duration"` // 流式正确响应轮次开始到首字节提交的耗时, 非流式响应为零。
 	StreamDuration     time.Duration  `json:"stream_duration"`      // 流式响应从首字节提交到响应结束的耗时, 非流式响应为零。
 	ResponseDuration   time.Duration  `json:"response_duration"`    // 非流式正确响应轮次开始到完整响应提交的耗时, 流式响应为零。
-	Model           string         `json:"model"`            // 客户端请求的模型名称, 即分组名称。
-	ReasoningEffort string         `json:"reasoning_effort"` // 客户端请求的思考等级, 未指定时为空。
-	Protocol        model.Protocol `json:"protocol"`        // 客户端请求使用的协议, 由入站格式定出, 单个协议位而非掩码组合。
-	GroupID         int            `json:"group_id"`        // 承载本请求的分组 ID, 供界面按主键直接定位分组而不必按名称回查。
-	APIKeyName      string         `json:"api_key_name"`    // 发起请求时的 API Key 名称。
-	Usage           llm.Usage      `json:"usage"`           // 请求结束时写入的展示用量。
-	Cost            float64        `json:"cost"`            // 请求结束时写入的累计费用。
-	OutputChars     int            `json:"output_chars"`    // 流式过程中按事件数量估算并实时累计的输出字符数, 仅用于界面展示, 不参与结算。
+	Model              string         `json:"model"`                // 客户端请求的模型名称, 即分组名称。
+	ReasoningEffort    string         `json:"reasoning_effort"`     // 客户端请求的思考等级, 未指定时为空。
+	Protocol           model.Protocol `json:"protocol"`             // 客户端请求使用的协议, 由入站格式定出, 单个协议位而非掩码组合。
+	GroupID            int            `json:"group_id"`             // 承载本请求的分组 ID, 供界面按主键直接定位分组而不必按名称回查。
+	APIKeyName         string         `json:"api_key_name"`         // 发起请求时的 API Key 名称。
+	Usage              llm.Usage      `json:"usage"`                // 请求结束时写入的展示用量。
+	Cost               float64        `json:"cost"`                 // 请求结束时写入的累计费用。
+	OutputChars        int            `json:"output_chars"`         // 流式过程中按事件数量估算并实时累计的输出字符数, 仅用于界面展示, 不参与结算。
 
-	Round          int            `json:"round"`            // 最新一轮循环的递增序号, 人工中止按此匹配以免误杀下一轮。
-	RoundStartedAt time.Time      `json:"round_started_at"` // 最新一轮上游请求的开始时间。
-	TargetChannelKey string       `json:"target_channel_key"` // 最新一轮选中的渠道名称和 Key 名称, 以空格分隔。
-	TargetModel    string         `json:"target_model"`     // 最新一轮实际请求上游的模型名称。
-	TargetProtocol model.Protocol `json:"target_protocol"`  // 最新一轮实际请求上游的协议, 与 Protocol 不同即本轮做了跨协议转换; 0 表示尚未选出。
-	Sending        bool           `json:"sending"`          // 最新一轮是否仍在等待上游响应。
-	Error          string         `json:"error,omitempty"`  // 最新一轮的失败原因, 请求结束后即为最终错误。
+	Round            int            `json:"round"`              // 最新一轮循环的递增序号, 人工中止按此匹配以免误杀下一轮。
+	RoundStartedAt   time.Time      `json:"round_started_at"`   // 最新一轮上游请求的开始时间。
+	TargetChannelKey string         `json:"target_channel_key"` // 最新一轮选中的渠道名称和 Key 名称, 以空格分隔。
+	TargetModel      string         `json:"target_model"`       // 最新一轮实际请求上游的模型名称。
+	TargetProtocol   model.Protocol `json:"target_protocol"`    // 最新一轮实际请求上游的协议, 与 Protocol 不同即本轮做了跨协议转换; 0 表示尚未选出。
+	Sending          bool           `json:"sending"`            // 最新一轮是否仍在等待上游响应。
+	Error            string         `json:"error,omitempty"`    // 最新一轮的失败原因, 请求结束后即为最终错误。
+
+	ChannelID       int            `json:"channel_id"`
+	ChannelName     string         `json:"channel_name"`
+	ChannelLimit    int            `json:"channel_limit"`
+	RouteReason     string         `json:"route_reason,omitempty"`
+	WaitingCapacity bool           `json:"waiting_capacity"`
+	RouteHistory    []RouteAttempt `json:"route_history,omitempty"`
 
 	requestBody  string // 客户端原始请求体, 体积大故不进状态流, 由独立接口按需拉取。
 	responseBody string // 聚合后的完整最终响应体, 同样按需拉取。
@@ -99,11 +113,30 @@ func newRequestState(ctx context.Context, modelName, reasoningEffort string, gro
 	return request
 }
 
+func (r *RequestState) setRouteLocked(choice routeChoice) {
+	r.ChannelID = choice.item.ChannelID
+	r.ChannelName = choice.item.ChannelName
+	r.ChannelLimit = choice.limit
+	r.RouteReason = choice.reason
+	r.WaitingCapacity = choice.ready != nil
+}
+
+func (r *RequestState) waitingFor(choice routeChoice) {
+	mu.Lock()
+	defer mu.Unlock()
+	if r.WaitingCapacity == (choice.ready != nil) && r.ChannelID == choice.item.ChannelID && r.ChannelLimit == choice.limit && r.RouteReason == choice.reason {
+		return
+	}
+	r.setRouteLocked(choice)
+	publishRequestLocked(r)
+}
+
 // startRound 记录本轮选中的目标并进入上游请求, cancel 供人工中止本轮, 返回递增的轮次序号。
-func (r *RequestState) startRound(cancel context.CancelFunc, channelKeyName, modelName string, protocol model.Protocol) int {
+func (r *RequestState) startRound(choice routeChoice, cancel context.CancelFunc, channelKeyName, modelName string, protocol model.Protocol) int {
 	mu.Lock()
 	defer mu.Unlock()
 
+	r.setRouteLocked(choice)
 	r.Round++
 	r.RoundStartedAt = time.Now()
 	r.OutputChars = 0 // 新一轮从头计数, 避免累计上一轮未提交的输出。
@@ -119,11 +152,17 @@ func (r *RequestState) startRound(cancel context.CancelFunc, channelKeyName, mod
 }
 
 // finishRound 记录本轮上游结果, errText 为空表示已取得可提交响应。
-func (r *RequestState) finishRound(errText string) {
+func (r *RequestState) finishRound(errText, category string) {
 	mu.Lock()
 	defer mu.Unlock()
 
 	r.Sending = false
+	if errText != "" {
+		// Snapshots may still be in an SSE buffer. Never mutate a published history.
+		start := max(0, len(r.RouteHistory)-7)
+		history := append([]RouteAttempt(nil), r.RouteHistory[start:]...)
+		r.RouteHistory = append(history, RouteAttempt{r.Round, r.ChannelName, category})
+	}
 	r.Error = errText
 	r.roundCancel = nil
 	publishRequestLocked(r)
@@ -257,6 +296,7 @@ func (r *RequestState) markCanceled(err error, responseBody string, usage *llm.U
 
 // finishLocked 写入用量和费用, 发布终态, 更新请求级统计并裁剪历史; 调用方必须持有锁。
 func (r *RequestState) finishLocked(usage *llm.Usage) {
+	r.WaitingCapacity = false
 	r.Sending = false
 	r.roundCancel = nil
 	if r.requestCancel != nil {

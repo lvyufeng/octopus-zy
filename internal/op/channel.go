@@ -104,7 +104,7 @@ func ChannelUpdate(detail *model.ChannelDetail, ctx context.Context) (*model.Cha
 		if err := tx.Model(&model.Channel{}).Where("id = ?", detail.ID).
 			Select("name", "dialect", "enabled", "base_url",
 				"openai_chat_completion_path", "openai_response_path", "anthropic_message_path",
-				"proxy", "channel_proxy", "custom_header", "param_override", "match_regex").
+				"proxy", "channel_proxy", "custom_header", "param_override", "match_regex", "max_concurrency").
 			Updates(&model.Channel{ChannelConfig: detail.ChannelConfig}).Error; err != nil {
 			return fmt.Errorf("failed to update channel: %w", err)
 		}
@@ -137,6 +137,9 @@ func ChannelUpdate(detail *model.ChannelDetail, ctx context.Context) (*model.Cha
 // 路径留空会与地址拼成错误的上游地址, 故一律回退到协议默认路径; Header 恒为数组, 免得落库后读出 null。
 // 全部字段在此去空白: 落库后的配置被读侧无条件信任, 空白与空串都不会再传到转发链路。
 func normalizeChannelConfig(config model.ChannelConfig) (model.ChannelConfig, error) {
+	if config.MaxConcurrency < 0 || config.MaxConcurrency > 1_000_000 {
+		return config, fmt.Errorf("channel max_concurrency must be between 0 and 1000000")
+	}
 	config.Name = strings.TrimSpace(config.Name)
 	if config.Name == "" {
 		return config, fmt.Errorf("channel name is required")

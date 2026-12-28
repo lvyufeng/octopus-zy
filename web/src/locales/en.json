@@ -334,7 +334,7 @@
         "form": {
             "name": "Group Name",
             "mode": "Routing Mode",
-            "modeHint": "Manual fixes one member. Failover remembers running order, tries healthy members first, then probes failed members only after all fail",
+            "modeHint": "Manual pins a member. Failover follows priority. Smart routing balances new sessions and keeps returning sessions on the same member.",
             "manual": "Manual",
             "failover": "Failover",
             "members": "Members",
@@ -354,7 +354,13 @@
             "items": "Member Order",
             "addItem": "Add Model",
             "autoAdd": "Auto Add",
-            "clear": "Clear"
+            "clear": "Clear",
+            "smart": "Smart routing",
+            "smartHint": "Keep conversations on one member to favor prompt caching. If busy, wait instead of switching. A failure can trigger failover.",
+            "sessionAffinity": "Session affinity (1–86400 s)",
+            "sessionAffinityHint": "Idle time before a binding expires. The provider controls the actual prompt cache lifetime.",
+            "capacityWait": "Capacity wait (1–300 s)",
+            "capacityWaitHint": "Return HTTP 429 if the channel stays full for this long."
         }
     },
     "model": {
@@ -423,6 +429,36 @@
             "waitingChannelSelection": "Waiting for channel selection",
             "waitingResponse": "Waiting for upstream response",
             "responseStreaming": "Upstream responded; streaming is in progress"
+        },
+        "live": {
+            "all": "All logs",
+            "monitor": "Live monitor",
+            "inFlight": "In flight",
+            "streaming": "Streaming",
+            "queued": "Queued",
+            "channels": "Channel load",
+            "requests": "Active requests",
+            "empty": "No active requests",
+            "unlimited": "Unlimited",
+            "elapsed": "Elapsed",
+            "firstToken": "First token",
+            "eventsPerSec": "events/s",
+            "round": "Attempt",
+            "manual": "Manual",
+            "failover": "Failover",
+            "balanced": "Balanced",
+            "affinity": "Same member",
+            "recovery": "Recovery probe",
+            "waiting": "Awaiting upstream",
+            "retrying": "Routing",
+            "stop": "Stop",
+            "confirmStop": "Stop this request?",
+            "stopFailed": "Could not stop request",
+            "error": "Failed",
+            "timeout": "Timed out",
+            "interrupted": "Interrupted",
+            "cacheRead": "Cached input",
+            "cacheHint": "Cached input tokens as a share of input tokens in up to 50 recent successful requests with cache data ({count} available)."
         }
     },
     "channel": {
@@ -494,7 +530,10 @@
             "backToStats": "Back to Stats",
             "grantClearAll": "Clear all models",
             "modelRemove": "Remove model",
-            "grantRemove": "Remove this key’s grant"
+            "grantRemove": "Remove this key’s grant",
+            "maxConcurrency": "Channel concurrency limit",
+            "maxConcurrencyHint": "Shared by all models and credentials on this channel. Set to 0 for unlimited.",
+            "maxConcurrencyInvalid": "Enter an integer from 0 to 1,000,000."
         }
     }
 }

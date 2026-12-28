@@ -334,7 +334,7 @@
         "form": {
             "name": "分组名称",
             "mode": "路由模式",
-            "modeHint": "手动固定选中成员。故障转移记住运行顺序，故障时先试健康成员，全部失败后再探测失败成员",
+            "modeHint": "手动固定成员，故障转移按优先级选择，智能调度为新会话分流并优先复用原成员。",
             "manual": "手动",
             "failover": "故障转移",
             "members": "成员",
@@ -354,7 +354,13 @@
             "items": "成员顺序",
             "addItem": "添加模型",
             "autoAdd": "自动添加",
-            "clear": "清空"
+            "clear": "清空",
+            "smart": "智能调度",
+            "smartHint": "同一会话优先沿用原成员，减少重复预填充。满载时等位，故障时允许切换。",
+            "sessionAffinity": "会话亲和（1–86400 秒）",
+            "sessionAffinityHint": "会话空闲多久后解除绑定。实际前缀缓存的有效期由上游决定。",
+            "capacityWait": "满载等待（1–300 秒）",
+            "capacityWaitHint": "渠道持续满载时的最长等待时间，超时返回 HTTP 429。"
         }
     },
     "model": {
@@ -423,6 +429,36 @@
             "waitingChannelSelection": "正在等待选择渠道",
             "waitingResponse": "正在等待上游响应",
             "responseStreaming": "上游已响应，流式传输正在进行"
+        },
+        "live": {
+            "all": "全部日志",
+            "monitor": "实时监控",
+            "inFlight": "转发中",
+            "streaming": "流式输出",
+            "queued": "等待名额",
+            "channels": "渠道负载",
+            "requests": "进行中的请求",
+            "empty": "暂无进行中的请求",
+            "unlimited": "不限",
+            "elapsed": "已用时",
+            "firstToken": "首 Token",
+            "eventsPerSec": "事件/秒",
+            "round": "轮次",
+            "manual": "手动指定",
+            "failover": "故障转移",
+            "balanced": "新分配",
+            "affinity": "沿用原成员",
+            "recovery": "恢复探测",
+            "waiting": "等待响应",
+            "retrying": "选路中",
+            "stop": "中止",
+            "confirmStop": "确认中止请求？",
+            "stopFailed": "中止请求失败",
+            "error": "失败",
+            "timeout": "超时",
+            "interrupted": "已中断",
+            "cacheRead": "缓存读取占比",
+            "cacheHint": "按最近最多 50 条上报缓存用量的成功请求计算，已缓存输入占总输入的比例。当前有 {count} 条。"
         }
     },
     "channel": {
@@ -494,7 +530,10 @@
             "backToStats": "返回统计",
             "grantClearAll": "清空全部模型",
             "modelRemove": "移除模型",
-            "grantRemove": "移除该凭据的授权"
+            "grantRemove": "移除该凭据的授权",
+            "maxConcurrency": "渠道并发上限",
+            "maxConcurrencyHint": "同一渠道的所有模型和凭据共用上限，0 表示不限制。",
+            "maxConcurrencyInvalid": "请输入 0 到 1000000 之间的整数。"
         }
     }
 }

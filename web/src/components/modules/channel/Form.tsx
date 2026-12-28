@@ -67,7 +67,8 @@ function ChannelFormFields({ channel, onBack }: { channel?: ChannelDetail; onBac
     const idPrefix = channel ? `channel-${channel.id}` : 'new-channel';
 
     // 后端会拒的四项在此先挡: 名称与地址非空, 路径以 / 开头, 至少一份填了 Key 的凭据, 至少一个模型。
-    const canSubmit = state.name.trim() !== ''
+    const validLimit = /^\d+$/.test(state.max_concurrency) && Number(state.max_concurrency) <= 1_000_000;
+    const canSubmit = validLimit && state.name.trim() !== ''
         && state.base_url.trim() !== ''
         && [state.openai_chat_completion_path, state.openai_response_path, state.anthropic_message_path]
             .every((path) => path === '' || path.startsWith('/'))
@@ -112,7 +113,6 @@ function ChannelFormFields({ channel, onBack }: { channel?: ChannelDetail; onBac
     };
 
     // 表单高度固定, 否则切换步骤时弹窗会随内容高度跳动; 内容更高的步骤由步骤区内部滚动消化。
-    // 29rem 是连接页恰好铺满所需: 首行留白 8px + 五个字段组 290px + 五道间距 80px + 开关行 20px + 底部按钮 52px。
     // 各步骤首行统一落在同一水平线: connection 与 advanced 的首行是无边框文案, 补 8px 才能与步骤导航的按钮文案对齐;
     // keys 与 grants 的首行是 36px 控件行, 文案居中后天然齐平, 无需补白。步骤区自带 4px 内边距供焦点环显示。
     // calc 一项夹住矮屏, 弹窗不提供滚动, 内容超出视口时底部按钮会点不到。详情视图取同一高度以对齐尺寸。
@@ -203,6 +203,21 @@ function ChannelFormFields({ channel, onBack }: { channel?: ChannelDetail; onBac
                                     />
                                 </div>
                             ))}
+                            <div className="space-y-2">
+                                <Label htmlFor={`${idPrefix}-capacity`}>{t('maxConcurrency')}</Label>
+                                <Input
+                                    id={`${idPrefix}-capacity`}
+                                    inputMode="numeric"
+                                    value={state.max_concurrency}
+                                    onChange={(event) => setState({ ...state, max_concurrency: event.target.value })}
+                                    aria-invalid={!validLimit}
+                                    aria-describedby={`${idPrefix}-capacity-hint`}
+                                    className="rounded-xl tabular-nums"
+                                />
+                                <p id={`${idPrefix}-capacity-hint`} className={validLimit ? 'text-xs text-muted-foreground' : 'text-xs text-destructive'}>
+                                    {t(validLimit ? 'maxConcurrencyHint' : 'maxConcurrencyInvalid')}
+                                </p>
+                            </div>
                             <div className="flex flex-wrap items-center gap-6">
                                 {([['enabled', t('enabled')], ['proxy', t('proxy')]] as const).map(([field, label]) => (
                                     <label key={field} className="flex items-center gap-2 cursor-pointer">

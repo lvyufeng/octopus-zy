@@ -39,6 +39,12 @@ export interface RelayLogOverview {
     target_model: string;
     target_protocol: number;
     sending: boolean;
+    channel_id?: number;
+    channel_name?: string;
+    channel_limit?: number;
+    waiting_capacity?: boolean;
+    route_reason?: 'manual' | 'failover' | 'balanced' | 'affinity' | 'recovery';
+    route_history?: { round: number; channel: string; reason: 'timeout' | 'error' | 'interrupted' }[];
     error?: string;
 }
 
@@ -67,6 +73,8 @@ export function useLogs() {
         const source = new EventSource('./api/v1/log/overview/stream', { withCredentials: true });
 
         source.onopen = () => {
+            // 重连后服务端先发全量快照，丢弃断线期间可能已经结束的活动记录。
+            setLogs([]);
             setError(null);
             setIsLoading(false);
         };

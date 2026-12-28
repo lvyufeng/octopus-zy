@@ -73,6 +73,7 @@ export type ChannelDetail = {
     param_override: string;
     channel_proxy: string;
     match_regex: string;
+    max_concurrency: number; // 同一渠道内全部凭据和模型共享，0 为无限制。
 };
 
 // ChannelModelStats 是单个渠道模型的累计统计，自带名称。

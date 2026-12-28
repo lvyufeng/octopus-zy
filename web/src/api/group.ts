@@ -4,8 +4,8 @@ import { apiRequest } from './client';
 import { queryClient } from './client';
 import { groupListQueryOptions } from './queries';
 
-// GroupMode 表示分组的手动或故障转移路由模式。
-export type GroupMode = 'manual' | 'failover';
+// GroupMode 表示分组的选路策略。
+export type GroupMode = 'manual' | 'failover' | 'smart';
 
 // GroupRelayConfig 保存分组 Relay 配置。
 export interface GroupRelayConfig {
@@ -15,6 +15,8 @@ export interface GroupRelayConfig {
     member_stream_first_event_timeout_seconds: number;
     member_cooldown_seconds: number;
     member_affinity_seconds: number;
+    session_affinity_seconds: number;
+    capacity_wait_seconds: number;
 }
 
 // GroupItem 是分组内一条可路由的成员，对应一条渠道授权。

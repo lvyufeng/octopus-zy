@@ -60,6 +60,31 @@ func ChannelStatsList() []model.ChannelStats {
 	return stats
 }
 
+// ChannelConcurrencySummary 是并发观测接口所需的轻量渠道摘要。
+// 只包含主键, 名称, 启停状态与并发上限, 不携带地址, 代理, 路径, 凭据或自定义 Header 等配置。
+type ChannelConcurrencySummary struct {
+	ID      int    `json:"id"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+	Limit   int    `json:"limit"`
+}
+
+// ChannelConcurrencyList 返回全部渠道的轻量并发摘要, 按主键升序定序。
+// 缓存遍历顺序随机, 而面板不提供排序开关, 顺序须由此处定稿。
+func ChannelConcurrencyList() []ChannelConcurrencySummary {
+	channels := make([]ChannelConcurrencySummary, 0, channelCache.Len())
+	for _, channel := range channelCache.GetAll() {
+		channels = append(channels, ChannelConcurrencySummary{
+			ID:      channel.ID,
+			Name:    channel.Name,
+			Enabled: channel.Enabled,
+			Limit:   channel.MaxConcurrency,
+		})
+	}
+	sort.Slice(channels, func(i, j int) bool { return channels[i].ID < channels[j].ID })
+	return channels
+}
+
 // ChannelCreate 创建渠道及其凭据, 模型与授权, 返回创建后的完整配置。
 // 三者在同一事务内落库: 授权按名称引用两侧, 待凭据与模型拿到主键后由 syncChannelGrants 解析,
 // 由此建一个带授权的渠道只需一趟请求。

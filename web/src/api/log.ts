@@ -193,6 +193,48 @@ export function useRoutingStats(hours = 24) {
     });
 }
 
+// ConcurrencyStatsKey 是单个用户 API Key 的并发观测；不包含 Key 原值。
+export interface ConcurrencyStatsKey {
+    id: number;
+    name: string;
+    enabled: boolean;
+    limit: number;
+    active: number;
+    peak: number;
+    rejected: number;
+}
+
+// ConcurrencyStatsChannel 是单个渠道的并发占用与排队观测。
+export interface ConcurrencyStatsChannel {
+    id: number;
+    name: string;
+    enabled: boolean;
+    limit: number;
+    active: number;
+    queued: number;
+}
+
+// ConcurrencyStatsResponse 是并发观测接口返回的用户 Key 与渠道列表。
+export interface ConcurrencyStatsResponse {
+    keys?: ConcurrencyStatsKey[] | null;
+    channels?: ConcurrencyStatsChannel[] | null;
+}
+
+// useConcurrencyStats 每 3 秒查询最近若干小时的实时并发观测；组件卸载后轮询自动停止。
+export function useConcurrencyStats(hours = 24) {
+    const safeHours = Number.isFinite(hours) && hours >= 1 ? Math.min(Math.floor(hours), 720) : 24;
+    return useQuery({
+        queryKey: ['logs', 'concurrency-stats', safeHours],
+        queryFn: ({ signal }) => apiRequest<ConcurrencyStatsResponse>(`/api/v1/stats/concurrency?hours=${safeHours}`, { signal }),
+        staleTime: 10_000,
+        retry: 1,
+        refetchOnMount: 'always',
+        refetchOnWindowFocus: true,
+        refetchInterval: 3_000,
+        refetchIntervalInBackground: false,
+    });
+}
+
 // useLogResponseBody 在调用方启用时获取指定日志的最终响应体。
 export function useLogResponseBody(id: number, startedAt: string, enabled: boolean) {
     return useQuery({

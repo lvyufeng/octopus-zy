@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bestruirui/octopus/internal/concurrency"
 	"github.com/bestruirui/octopus/internal/db"
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/charmbracelet/log"
@@ -200,8 +201,12 @@ func RoutingReport(hours int) ([]model.RoutingStat, error) {
 // 前一次落库失败时增量会合并回内存，下一次调用会重试。
 func FlushRoutingStats() error {
 	routingStatsFlushMu.Lock()
-	defer routingStatsFlushMu.Unlock()
-	return flushRoutingStatsLocked(routingStatsNow())
+	err := flushRoutingStatsLocked(routingStatsNow())
+	routingStatsFlushMu.Unlock()
+	if db.GetDB() != nil {
+		return errors.Join(err, concurrency.Flush())
+	}
+	return err
 }
 
 // StopRoutingStats 停止周期落库并同步 flush 尚未落库的统计，供进程正常退出时调用。

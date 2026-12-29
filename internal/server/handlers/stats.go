@@ -46,6 +46,10 @@ func init() {
 		AddRoute(
 			router.NewRoute("/routing", http.MethodGet).
 				Handle(getStatsRouting),
+		).
+		AddRoute(
+			router.NewRoute("/concurrency", http.MethodGet).
+				Handle(getStatsConcurrency),
 		)
 }
 
@@ -91,21 +95,32 @@ func getStatsAPIKey(c *gin.Context) {
 	resp.Success(c, op.StatsAPIKeyList())
 }
 
+const (
+	statsDefaultHours = 24  // 统计接口 hours 缺省值。
+	statsMaxHours     = 720 // 统计接口 hours 最大值。
+)
+
+// parseStatsHours 解析统计接口共用的 hours 查询参数，缺省 24，仅接受 1..720。
+// 参数非法时写入固定的 400 错误并返回 false，不回显参数内容。
+func parseStatsHours(c *gin.Context) (int, bool) {
+	hours := statsDefaultHours
+	if raw, ok := c.GetQuery("hours"); ok {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > statsMaxHours {
+			resp.Error(c, http.StatusBadRequest, "hours must be an integer between 1 and 720")
+			return 0, false
+		}
+		hours = parsed
+	}
+	return hours, true
+}
+
 // getStatsRouting 返回最近 hours 个小时桶的路由聚合计数与渠道 Key 健康状态。
 // hours 默认 24，仅接受 1..720；错误响应只返回固定文案，不回显参数或上游错误。
 func getStatsRouting(c *gin.Context) {
-	const (
-		defaultHours = 24
-		maxHours     = 720
-	)
-	hours := defaultHours
-	if raw, ok := c.GetQuery("hours"); ok {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 || parsed > maxHours {
-			resp.Error(c, http.StatusBadRequest, "hours must be an integer between 1 and 720")
-			return
-		}
-		hours = parsed
+	hours, ok := parseStatsHours(c)
+	if !ok {
+		return
 	}
 
 	rows, err := relay.RoutingReport(hours)

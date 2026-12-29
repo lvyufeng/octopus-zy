@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bestruirui/octopus/internal/concurrency"
 	"github.com/gin-gonic/gin"
 )
 
@@ -83,10 +84,8 @@ func assertRateLimited(t *testing.T, recorder *httptest.ResponseRecorder) {
 
 func assertNoInFlightAPIKeyRequests(t *testing.T, keyIDs ...int) {
 	t.Helper()
-	apiKeyConcurrencyMu.Lock()
-	defer apiKeyConcurrencyMu.Unlock()
 	for _, keyID := range keyIDs {
-		if count, exists := apiKeyInFlight[keyID]; exists {
+		if count := concurrency.Active(keyID); count != 0 {
 			t.Fatalf("expected in-flight entry for key %d to be deleted, got %d", keyID, count)
 		}
 	}

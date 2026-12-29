@@ -1,7 +1,9 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Activity, AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocale } from 'use-intl';
 import { useRoutingStats, type RoutingStatsHealth, type RoutingStatsRow } from '@/api/log';
+import ConcurrencyPanel from './ConcurrencyPanel';
 
 type Lang = 'en' | 'zh-CN' | 'zh-TW';
 
@@ -936,6 +938,7 @@ function HealthList({
 // RoutingStats 展示路由聚合计数、成本趋势、维度分布、失败类别与凭证健康。
 export function RoutingStats() {
     const locale = useLocale();
+    const queryClient = useQueryClient();
     const lang = resolveLang(locale);
     const text = MESSAGES[lang];
     const fmt = useMemo(() => createFormatters(lang), [lang]);
@@ -1020,6 +1023,7 @@ export function RoutingStats() {
                         type="button"
                         onClick={() => {
                             void refetch();
+                            void queryClient.refetchQueries({ queryKey: ['logs', 'concurrency-stats', hours], type: 'active' });
                         }}
                         disabled={isFetching}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
@@ -1029,6 +1033,8 @@ export function RoutingStats() {
                     </button>
                 </div>
             </div>
+            {/* 并发面板独立于上方凭证筛选和路由统计的加载状态，仅跟随时段选择。 */}
+            <ConcurrencyPanel hours={hours} />
             {isLoading && !data ? (
                 <div
                     role="status"

@@ -219,14 +219,14 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 				}
 				// A slot release wakes waiters immediately. Recheck periodically
 				// for edits to limits, membership or routing mode.
+				// Only this real select wait counts as queued on the channel,
+				// including waits caused by a full upstream credential; backoff
+				// and cooldown waits above are not counted.
 				queuedAt := time.Now()
-				select {
-				case <-ctx.Done():
+				if !waitChannelQueue(ctx, item.ChannelID, choice.ready, min(remaining, time.Second)) {
 					meter.wait += time.Since(queuedAt)
 					request.markCanceled(ctx.Err(), "", nil)
 					return
-				case <-choice.ready:
-				case <-time.After(min(remaining, time.Second)):
 				}
 				meter.wait += time.Since(queuedAt)
 				continue
